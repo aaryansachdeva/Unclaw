@@ -14,6 +14,9 @@ import type { Turn } from '../hooks/useChatMemory';
 import { PulseGrid } from './PulseGrid';
 
 
+/** The one vertical step in the pane's foot. */
+const FOOT_GAP = 7;
+
 interface ToolEvent {
   id: number;
   ts: number;
@@ -474,7 +477,12 @@ export function ChatPane({
               flexDirection: 'column',
               justifyContent: 'center',
               alignItems: 'flex-end',
-              gap: 3,
+              // ONE rhythm for the three rows. Each row below is trimmed to
+              // its own text: no padding, no border in the flow, line-height
+              // pinned, so this gap is the only vertical space there is and
+              // the three sit evenly. They used to disagree by a few pixels
+              // each, which is what read as irregular.
+              gap: FOOT_GAP,
               zIndex: 6,
             }}
           >
@@ -483,17 +491,17 @@ export function ChatPane({
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'flex-end',
-                gap: 3,
+                gap: FOOT_GAP,
                 minWidth: 0,
                 width: '100%',
               }}
             >
               <span
                 style={{
-                  fontSize: 10,
-                  fontWeight: 700,
-                  letterSpacing: '0.13em',
-                  textTransform: 'uppercase',
+                  fontSize: 11.5,
+                  fontWeight: 500,
+                  letterSpacing: '0.01em',
+                  lineHeight: 1,
                   color: 'var(--text-ghost)',
                 }}
               >
@@ -523,14 +531,15 @@ export function ChatPane({
                     textAlign: 'right',
                     background: 'transparent',
                     border: 'none',
-                    borderBottom: '1px solid color-mix(in srgb, var(--accent) 60%, transparent)',
                     borderRadius: 0,
+                    boxShadow: 'inset 0 -1px 0 color-mix(in srgb, var(--accent) 60%, transparent)',
                     color: 'var(--text-primary)',
                     font: 'inherit',
                     fontSize: 18,
                     fontWeight: 500,
+                    lineHeight: 1.15,
                     letterSpacing: '-0.02em',
-                    padding: '0 0 2px',
+                    padding: 0,
                     outline: 'none',
                     caretColor: 'var(--accent)',
                   }}
@@ -544,25 +553,25 @@ export function ChatPane({
                     maxWidth: '100%',
                     background: 'transparent',
                     border: 'none',
-                    borderBottom: '1px solid transparent',
-                    padding: '0 0 2px',
+                    padding: 0,
                     color: 'var(--text-primary)',
                     font: 'inherit',
                     fontSize: 18,
                     fontWeight: 500,
+                    lineHeight: 1.15,
                     letterSpacing: '-0.02em',
                     textAlign: 'right',
                     cursor: 'text',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
-                    transition: 'border-color 0.15s var(--ease-out-quart)',
+                    transition: 'box-shadow 0.15s var(--ease-out-quart)',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.borderBottomColor = 'rgba(255,255,255,0.18)';
+                    e.currentTarget.style.boxShadow = 'inset 0 -1px 0 rgba(255,255,255,0.18)';
                   }}
                   onMouseLeave={(e) => {
-                    e.currentTarget.style.borderBottomColor = 'transparent';
+                    e.currentTarget.style.boxShadow = 'none';
                   }}
                 >
                   {openChat?.name ?? personaName}
@@ -570,19 +579,33 @@ export function ChatPane({
               )}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginTop: 2 }}>
+            {/* A 30px button around a 17px glyph carries ~6px of air inside
+                it, which lands on top of the gap above and makes this row
+                look further from the name than the name is from the eyebrow.
+                The pull-up spends that air so the three rows read evenly.
+                The right pull does the same horizontally, putting the last
+                glyph on the same edge as the text rather than its box. */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+                marginTop: -6,
+                marginRight: -7,
+              }}
+            >
               <FootAction label="Clear this conversation" onClick={onResetChat}>
-                <RotateCcw size={14} strokeWidth={2} />
+                <RotateCcw size={17} strokeWidth={2} />
               </FootAction>
               <FootAction label="New conversation" onClick={onNewChat}>
-                <Plus size={15} strokeWidth={2} />
+                <Plus size={18} strokeWidth={2} />
               </FootAction>
               <FootAction
                 label="Browse conversations"
                 onClick={() => setBrowsing((b) => !b)}
                 active={browsing}
               >
-                <MessagesSquare size={14} strokeWidth={2} />
+                <MessagesSquare size={17} strokeWidth={2} />
               </FootAction>
             </div>
           </div>
@@ -956,9 +979,9 @@ function FootAction({
       aria-label={label}
       title={label}
       style={{
-        width: 26,
-        height: 26,
-        borderRadius: 7,
+        width: 30,
+        height: 30,
+        borderRadius: 8,
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
