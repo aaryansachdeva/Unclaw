@@ -788,31 +788,53 @@ export function ChatPaneEdgeTab({
         // their own space.
         top: 120,
         bottom: 120,
-        width: 30,
+        width: 52,
         background: 'transparent',
         border: 'none',
-        padding: 0,
+        padding: '0 7px 0 0',
         cursor: 'pointer',
         display: 'inline-flex',
         alignItems: 'center',
-        justifyContent: 'center',
+        // The glyph stays near the edge it belongs to; the extra width is
+        // room for the glow to dissolve, not room around the chevron.
+        justifyContent: 'flex-end',
         pointerEvents: 'auto',
         WebkitAppRegion: 'no-drag',
       } as React.CSSProperties}
     >
       {/* The lit strip is its own layer so only IT fades. Put the opacity on
           the button and the chevron would fade out with it, which is the one
-          thing that has to stay visible at rest. Soft at both ends so the
-          strip has no hard edges to catch the eye when it comes up. */}
+          thing that has to stay visible at rest.
+          
+          It has FOUR edges and three of them have to disappear. A flat band
+          reads as a grey rectangle pasted over her: the version before this
+          had a hard vertical line down its left side and a wash of white
+          that belonged to no material in the app. So the fill hugs the
+          right edge and dissolves leftward into the scene, the mask takes
+          the top and bottom away, and what is left is frosted slate, the
+          same family as every other surface here, with real blur behind it
+          so it picks up the room rather than greying it out. The one edge
+          that survives is the window's own, carrying a hairline rail. */}
       <span
         aria-hidden
         style={{
           position: 'absolute',
           inset: 0,
           backgroundImage:
-            'linear-gradient(180deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.075) 16%, rgba(255,255,255,0.075) 84%, rgba(255,255,255,0) 100%)',
+            'linear-gradient(270deg, rgba(40,48,65,0.82) 0%, rgba(40,48,65,0.48) 38%, rgba(40,48,65,0.14) 72%, rgba(40,48,65,0) 100%)',
+          backdropFilter: 'blur(16px) saturate(1.5)',
+          WebkitBackdropFilter: 'blur(16px) saturate(1.5)',
+          boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.22)',
+          // One mask for both ends AND the leftward falloff of the blur, so
+          // the glass itself dissolves instead of stopping on a line.
+          WebkitMaskImage:
+            'linear-gradient(180deg, transparent 0%, #000 17%, #000 83%, transparent 100%), linear-gradient(270deg, #000 0%, #000 45%, transparent 100%)',
+          WebkitMaskComposite: 'source-in',
+          maskImage:
+            'linear-gradient(180deg, transparent 0%, #000 17%, #000 83%, transparent 100%), linear-gradient(270deg, #000 0%, #000 45%, transparent 100%)',
+          maskComposite: 'intersect',
           opacity: lit ? 1 : 0,
-          transition: 'opacity 0.2s var(--ease-out-quart)',
+          transition: 'opacity 0.24s var(--ease-out-quart)',
           pointerEvents: 'none',
         }}
       />
