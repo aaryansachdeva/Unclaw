@@ -14,6 +14,31 @@ import type { Turn } from '../hooks/useChatMemory';
 import { PulseGrid } from './PulseGrid';
 
 
+/** The backdrop the user picked in Customize, as {r,g,b} 0-255. The pane is
+ *  the same room as the stage continued sideways, so it is built out of that
+ *  colour rather than a fixed grey that would fight whatever she is standing
+ *  in front of. */
+function rgbOf(hex: string): [number, number, number] {
+  const h = hex.replace('#', '');
+  const n = h.length === 3
+    ? h.split('').map((c) => c + c).join('')
+    : h.slice(0, 6).padEnd(6, '0');
+  return [
+    parseInt(n.slice(0, 2), 16),
+    parseInt(n.slice(2, 4), 16),
+    parseInt(n.slice(4, 6), 16),
+  ];
+}
+
+/** Move a colour toward white (positive) or black (negative) by `amount`. */
+function shade(hex: string, amount: number, alpha = 1): string {
+  const [r, g, b] = rgbOf(hex);
+  const to = amount >= 0 ? 255 : 0;
+  const k = Math.abs(amount);
+  const mix = (c: number) => Math.round(c + (to - c) * k);
+  return `rgba(${mix(r)}, ${mix(g)}, ${mix(b)}, ${alpha})`;
+}
+
 interface ToolEvent {
   id: number;
   ts: number;
@@ -40,6 +65,12 @@ interface ChatPaneProps {
   /** Called when the user begins dragging the resize handle on the
    *  pane's left edge. App.tsx owns the width state. */
   onResizeStart?: (e: React.PointerEvent) => void;
+  /** The backdrop hex from Customize, so the pane is the same room as the
+   *  stage rather than a separate grey slab. */
+  tint?: string;
+  /** Pixels of the pane the input bar covers, so the last message clears it
+   *  instead of hiding behind the glass. */
+  bottomInset?: number;
 }
 
 export function ChatPane({
@@ -50,6 +81,8 @@ export function ChatPane({
   toolEvents,
   escalating,
   onResizeStart,
+  tint = '#101014',
+  bottomInset = 0,
 }: ChatPaneProps) {
   // Header is rendered by App.tsx as a sibling (not inside this
   // component) so its z-index isn't trapped inside the chat pane's
@@ -141,10 +174,10 @@ export function ChatPane({
           // already narrowed while the pane was still animating, so for a
           // third of a second a full-width pane was drawn on top of the
           // character, sweeping across her on its way out.
-          initial={{ x: 0 }}
-          animate={{ x: 0 }}
-          exit={{ x: 0 }}
-          transition={{ duration: 0 }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
           style={{
             position: 'absolute',
             top: 0,
@@ -152,18 +185,23 @@ export function ChatPane({
             bottom: 0,
             width,
             zIndex: 35,
-            // Warm navy-tinged dark, picks up the same ambient family
-            // as the frosted-slate chrome (the panels use
-            // `rgba(40, 48, 65, x)`). The pane stays solid (not glass)
-            // because reading long copy through backdrop blur is
-            // tiring, but the hue makes it feel like a continuation
-            // of the workspace rather than a separate cold sidebar.
-            background:
-              'linear-gradient(180deg, rgba(26, 22, 24, 1) 0%, rgba(20, 17, 19, 1) 60%, rgba(15, 13, 14, 1) 100%)',
-            borderLeft: '1px solid rgba(255, 255, 255, 0.06)',
-            // Inner shadow on the left edge so the pane reads as
-            // "carved out of the window" rather than floating.
-            boxShadow: 'inset 1px 0 0 rgba(255, 255, 255, 0.04)',
+            // The room she is standing in, continued. Built from the
+            // backdrop chosen in Customize so the pane belongs to the same
+            // scene instead of being a grey slab bolted to its side, and
+            // still solid rather than glass because reading long copy
+            // through a blur is tiring.
+            //
+            // TWO layers. The vertical one lifts slightly at the top and
+            // falls away toward the floor, the way the lit half-sphere
+            // behind her does. The horizontal one is the boundary, and it
+            // has to be almost nothing: the seam is a step in brightness,
+            // so a strong band there DRAWS the line instead of dissolving
+            // it. This only bridges the few percent between the value the
+            // stream carries at its edge and the pane's own, over 110px.
+            backgroundImage: [
+              `linear-gradient(90deg, ${shade(tint, 0.07, 0.9)} 0px, ${shade(tint, 0.03, 0.5)} 38px, transparent 110px)`,
+              `linear-gradient(180deg, ${shade(tint, 0.10)} 0%, ${shade(tint, 0)} 44%, ${shade(tint, -0.42)} 100%)`,
+            ].join(', '),
             overflow: 'hidden',
             // Drag-region opt-out: the titlebar's drag region overlaps
             // the pane's top edge; without this, clicking the close
@@ -254,7 +292,11 @@ export function ChatPane({
               // reserve 150px for the floating InputBar, which sat over the
               // pane; the bar lives on the stage now, so that reserve was
               // just a dead strip under the last message.
-              padding: '14px 18px 18px',
+              paddingLeft: 18,
+              paddingRight: 18,
+              paddingTop: 14,
+              // Clears the input bar where it extends across this pane.
+              paddingBottom: 18 + bottomInset,
               // Custom thin scrollbar — see styles.css scoped class.
               scrollbarGutter: 'stable both-edges',
             }}

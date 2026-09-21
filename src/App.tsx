@@ -317,6 +317,9 @@ function signalingUrl(): string { return getSignallingPlayerUrl(); }
  *  window, which is about to change; the stage's own floor is applied where
  *  the stage is laid out, for the case where the display could not give the
  *  window the room. */
+/** How long the input bar takes to reach across the pane and back. The close
+ *  sequence waits this out before the window narrows. Matches the CSS. */
+const BAR_TRAVEL_MS = 460;
 const PANE_MIN = 280;
 const PANE_MAX = 640;
 function paneWidthFor(win: number, user: number | null): number {
@@ -983,23 +986,30 @@ function AppMain() {
         paneGrewByRef.current = Math.max(0, got - live);
         if (!done) setHeldStage(null);
       });
-    } else {
-      const grew = paneGrewByRef.current;
-      setHeldStage(Math.max(280, live - grew));
-      if (!api?.setWindowWidth || grew <= 0) {
-        setHeldStage(null);
-        setOpenPaneWidth(null);
-        paneGrewByRef.current = 0;
-        return undefined;
-      }
+      return () => { done = true; };
+    }
+
+    const grew = paneGrewByRef.current;
+    setHeldStage(Math.max(280, live - grew));
+    if (!api?.setWindowWidth || grew <= 0) {
+      setHeldStage(null);
+      setOpenPaneWidth(null);
+      paneGrewByRef.current = 0;
+      return undefined;
+    }
+    // Closing runs in order, because the bar now reaches across the pane:
+    // the pane fades and the bar retracts inside the window it still has,
+    // and only then does the window shrink. Narrowing first would clip the
+    // bar against the new right edge for the length of its own animation.
+    const timer = window.setTimeout(() => {
       void api.setWindowWidth(live - grew).then(() => {
         paneGrewByRef.current = 0;
         if (done) return;
         setHeldStage(null);
         setOpenPaneWidth(null);
       });
-    }
-    return () => { done = true; };
+    }, BAR_TRAVEL_MS);
+    return () => { done = true; window.clearTimeout(timer); };
   }, [chatPaneOpen]);
 
   // Where the stage ends. While the pane is open the window is wider by the
@@ -1007,6 +1017,37 @@ function AppMain() {
   // before; if the display had no room to grow, the window came back
   // smaller than asked and the stage absorbs whatever is left over.
   const paneInset = chatPaneOpen ? chatPaneWidth : 0;
+
+  // How far the input bar reaches up from the bottom of the window. Measured
+  // rather than assumed: the bar grows with attachments and the persona row,
+  // and the transcript has to clear whatever it actually is now that the bar
+  // runs across the pane too.
+  const [barHeight, setBarHeight] = useState(96);
+  const barObserverRef = useRef<ResizeObserver | null>(null);
+  // A callback ref, not an effect: the bar's wrapper mounts and unmounts with
+  // half a dozen gates declared further down this component, and an effect
+  // would have to list them all as dependencies before they exist.
+  const barBoxRef = useCallback((el: HTMLDivElement | null) => {
+    barObserverRef.current?.disconnect();
+    barObserverRef.current = null;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const h = entries[0]?.contentRect.height;
+      if (typeof h === 'number' && h > 0) setBarHeight(Math.round(h));
+    });
+    ro.observe(el);
+    barObserverRef.current = ro;
+  }, []);
+  useEffect(() => () => barObserverRef.current?.disconnect(), []);
+  /** Bar height plus its 16px margin, plus a little air under the last line. */
+  const barClearance = barHeight + 28;
+
+  // The backdrop chosen in Customize. The chat pane is built out of it so the
+  // pane reads as the same room as the stage rather than a slab beside it.
+  const paneTint = useMemo(() => (
+    environment.bgColorHex
+      ?? (BG_COLORS[environment.bgColorIndex ?? 0] ?? BG_COLORS[0]).hex
+  ), [environment.bgColorHex, environment.bgColorIndex]);
   // `minWidth` rather than a `winWidth - 280` clamp: the stage has to track
   // the REAL window, and winWidth is React's copy of it, a resize event
   // behind. Opening the pane resizes the window, so that copy is stale at
@@ -5703,7 +5744,21 @@ function AppMain() {
                   <CameraModeToggle mode={cameraMode} onChange={setCameraMode} />
                 </div>
               )}
-              <div style={{ pointerEvents: 'auto' }}>
+              {/* The bar alone reaches across the pane when it opens, while
+                  the widget rail and the camera toggle above it stay on the
+                  stage. A negative right margin rather than a second layout:
+                  the bar keeps its single mount, so typing, voice state and
+                  focus survive the toggle, and the margin animating out is
+                  what makes it look like the bar is extending into the room
+                  the window just made. */}
+              <div
+                ref={barBoxRef}
+                style={{
+                  pointerEvents: 'auto',
+                  marginRight: -paneInset,
+                  transition: 'margin-right 0.44s cubic-bezier(0.16, 1, 0.3, 1)',
+                }}
+              >
                 <InputBar
                   ref={inputBarRef}
                   personaName={characterName}
@@ -6229,6 +6284,8 @@ function AppMain() {
           toolEvents={toolEvents}
           escalating={escalating}
           onResizeStart={handlePaneResizeStart}
+          tint={paneTint}
+          bottomInset={barClearance}
         />
       )}
 
