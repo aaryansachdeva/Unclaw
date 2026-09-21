@@ -7,7 +7,7 @@ import { Greeting, GREETING_TOP } from './components/Greeting';
 import { GlanceColumn } from './components/glance/GlanceColumn';
 import { InputBar, type InputBarHandle } from './components/InputBar';
 import { readArticle, type ArticleRead, type NewsArticle } from './services/news';
-import { ChatPane, ChatPaneHeader, ChatPaneEdgeTab } from './components/ChatPane';
+import { ChatPane, ChatPaneEdgeTab } from './components/ChatPane';
 import { WidgetRail } from './components/WidgetRail';
 // Shared color/lighting constants live in CustomizationOverlay; the unified
 // customization surface itself is CustomWardrobe (drives every character now).
@@ -1007,6 +1007,24 @@ function AppMain() {
   // before; if the display had no room to grow, the window came back
   // smaller than asked and the stage absorbs whatever is left over.
   const paneInset = chatPaneOpen ? chatPaneWidth : 0;
+
+  // The input bar's height, measured rather than assumed: it grows with
+  // attachments and the persona row, and the pane's foot is built to match
+  // it so the two bottoms line up across the window.
+  const [barHeight, setBarHeight] = useState(96);
+  const barObserverRef = useRef<ResizeObserver | null>(null);
+  const barBoxRef = useCallback((el: HTMLDivElement | null) => {
+    barObserverRef.current?.disconnect();
+    barObserverRef.current = null;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const h = entries[0]?.contentRect.height;
+      if (typeof h === 'number' && h > 0) setBarHeight(Math.round(h));
+    });
+    ro.observe(el);
+    barObserverRef.current = ro;
+  }, []);
+  useEffect(() => () => barObserverRef.current?.disconnect(), []);
   // `minWidth` rather than a `winWidth - 280` clamp: the stage has to track
   // the REAL window, and winWidth is React's copy of it, a resize event
   // behind. Opening the pane resizes the window, so that copy is stale at
@@ -5703,7 +5721,7 @@ function AppMain() {
                   <CameraModeToggle mode={cameraMode} onChange={setCameraMode} />
                 </div>
               )}
-              <div style={{ pointerEvents: 'auto' }}>
+              <div ref={barBoxRef} style={{ pointerEvents: 'auto' }}>
                 <InputBar
                   ref={inputBarRef}
                   personaName={characterName}
@@ -6229,42 +6247,10 @@ function AppMain() {
           toolEvents={toolEvents}
           escalating={escalating}
           onResizeStart={handlePaneResizeStart}
+          barHeight={barHeight}
         />
       )}
 
-      {/* Chat pane header, rendered as a SIBLING of <ChatPane>, NOT
-          inside it, so its z-index isn't trapped inside the pane's
-          z-35 stacking context. At z-60 it stacks above the Titlebar
-          (z-50), and the WebkitAppRegion: 'no-drag' on the wrapper
-          keeps the close button reachable through the titlebar's
-          drag region overlay. The wrapper's `right: 140` leaves
-          room for the existing titlebar window controls (AS / pin /
-          minimize / close-window). */}
-      {isConnected && hasSession && chatPaneOpen && !customizationActive && !addPickerOpen && !setupActive && (
-        <div
-          style={{
-            position: 'absolute',
-            // On the titlebar's own line: the profile capsule now stops at
-            // the pane's edge (Titlebar `rightInset`), so this header sits
-            // at the top of the pane rather than pushed down below it.
-            top: 18,
-            // Anchored to the same edge the pane is, so it cannot be laid
-            // out against a stale window width while the window resizes.
-            right: 16,
-            width: Math.max(0, chatPaneWidth - 32),
-            zIndex: 60,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 14,
-            WebkitAppRegion: 'no-drag',
-          } as React.CSSProperties}
-        >
-          <ChatPaneHeader
-            personaName={characterName}
-            onClose={() => setChatPaneOpen(false)}
-          />
-        </div>
-      )}
     </div>
   );
 }

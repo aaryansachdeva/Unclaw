@@ -9,7 +9,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Newspaper, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Newspaper, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Turn } from '../hooks/useChatMemory';
 import { PulseGrid } from './PulseGrid';
 
@@ -40,6 +40,9 @@ interface ChatPaneProps {
   /** Called when the user begins dragging the resize handle on the
    *  pane's left edge. App.tsx owns the width state. */
   onResizeStart?: (e: React.PointerEvent) => void;
+  /** The input bar's measured height. The pane's foot is built to the same
+   *  height so the two bottoms sit on one line across the window. */
+  barHeight?: number;
 }
 
 export function ChatPane({
@@ -50,7 +53,12 @@ export function ChatPane({
   toolEvents,
   escalating,
   onResizeStart,
+  barHeight = 96,
 }: ChatPaneProps) {
+  // The bar sits 16 up from the bottom, so its top edge is that plus its own
+  // height. The pane's foot is the same band, which is what puts the two
+  // bottoms on one line and gives the history a floor to start above.
+  const footH = barHeight + 16;
   // Header is rendered by App.tsx as a sibling (not inside this
   // component) so its z-index isn't trapped inside the chat pane's
   // stacking context — that trap is what was preventing the close
@@ -239,22 +247,29 @@ export function ChatPane({
             ref={scrollRef}
             className="chat-pane-scroll"
             style={{
-              // Clears the pane's own header, which now sits at the top of
-              // the pane (top:18 + ~36 tall) rather than pushed down below
-              // the titlebar capsule; the scroll layer fills the rest.
+              // The pane's name block moved to the foot, so the history has
+              // the whole column above it: from the top of the pane down to
+              // the band that matches the input bar.
               position: 'absolute',
-              top: 64,
+              top: 0,
               left: 0,
               right: 0,
-              bottom: 0,
+              bottom: footH,
               overflowY: 'auto',
               overflowX: 'hidden',
               // Wider horizontal padding (18 vs 14) so neither user nor
-              // assistant text crowds the pane edges. The bottom used to
-              // reserve 150px for the floating InputBar, which sat over the
-              // pane; the bar lives on the stage now, so that reserve was
-              // just a dead strip under the last message.
-              padding: '14px 18px 18px',
+              // assistant text crowds the pane edges. The top clears the
+              // titlebar's line so the first message does not start against
+              // the window's edge.
+              padding: '58px 18px 14px',
+              // Scrolled text dissolves at both ends instead of being cut
+              // off on the window's edge at the top and the foot's at the
+              // bottom. The top fade is the longer of the two because that
+              // is where a scrolled thread runs out.
+              WebkitMaskImage:
+                'linear-gradient(180deg, transparent 0, #000 40px, #000 calc(100% - 26px), transparent 100%)',
+              maskImage:
+                'linear-gradient(180deg, transparent 0, #000 40px, #000 calc(100% - 26px), transparent 100%)',
               // Custom thin scrollbar — see styles.css scoped class.
               scrollbarGutter: 'stable both-edges',
             }}
@@ -312,6 +327,55 @@ export function ChatPane({
               </div>
             )}
           </div>
+
+          {/* The foot. Whose conversation this is, named at the bottom of
+              its own column rather than the top, in a band built to the
+              input bar's measured height so the two bottoms sit on one line
+              across the window and the history has a floor to start above.
+              No close button: the edge handle already closes this, and two
+              ways to do it a few hundred pixels apart is one too many. */}
+          <div
+            style={{
+              position: 'absolute',
+              left: 18,
+              right: 18,
+              // The bar's own box, not the band: the band includes the bar's
+              // 16px bottom margin, and centring in that would sit the name
+              // a few pixels below the bar's own centre line.
+              bottom: 16,
+              height: barHeight,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'center',
+              gap: 5,
+              pointerEvents: 'none',
+            }}
+          >
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: '0.13em',
+                textTransform: 'uppercase',
+                color: 'var(--text-ghost)',
+              }}
+            >
+              Conversation
+            </span>
+            <span
+              style={{
+                fontSize: 19,
+                fontWeight: 500,
+                letterSpacing: '-0.02em',
+                color: 'var(--text-primary)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {personaName}
+            </span>
+          </div>
         </motion.aside>
       )}
     </AnimatePresence>
@@ -328,101 +392,6 @@ export function ChatPane({
  *  button isn't swallowed by the titlebar's drag region — that's
  *  impossible to achieve from inside the pane (parent's z-35 caps
  *  any descendant's effective stacking). */
-export function ChatPaneHeader({
-  personaName,
-  onClose,
-}: {
-  personaName: string;
-  onClose: () => void;
-}) {
-  // Returns inline content only — App.tsx provides the absolute-
-  // positioned wrapper at z-60, so the header escapes the chat pane's
-  // z-35 stacking context and actually stacks above the titlebar.
-  return (
-    <>
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Close chat pane"
-        title="Close"
-        style={{
-          flexShrink: 0,
-          width: 32,
-          height: 32,
-          borderRadius: 8,
-          background: 'transparent',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          color: 'var(--text-secondary)',
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          cursor: 'pointer',
-          transition: 'all 0.15s var(--ease-out-quart)',
-          WebkitAppRegion: 'no-drag',
-        } as React.CSSProperties}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)';
-          e.currentTarget.style.color = 'var(--text-primary)';
-          e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.14)';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.background = 'transparent';
-          e.currentTarget.style.color = 'var(--text-secondary)';
-          e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)';
-        }}
-      >
-        <X size={15} strokeWidth={2} />
-      </button>
-
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          // Real breathing room between the small-caps label and the
-          // persona name — feels editorial, not crammed.
-          gap: 5,
-          minWidth: 0,
-        }}
-      >
-        <span
-          style={{
-            fontSize: 10,
-            color: 'var(--text-ghost)',
-            letterSpacing: '0.14em',
-            textTransform: 'uppercase',
-            fontWeight: 500,
-            lineHeight: 1,
-            // Tiny shadow keeps the small-caps legible against the
-            // titlebar gradient that washes through behind.
-            textShadow: '0 1px 3px rgba(0, 0, 0, 0.45)',
-          }}
-        >
-          conversation
-        </span>
-        <span
-          style={{
-            fontSize: 15,
-            fontWeight: 600,
-            color: 'var(--text-primary)',
-            letterSpacing: '-0.01em',
-            lineHeight: 1,
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            textShadow: '0 1px 3px rgba(0, 0, 0, 0.55)',
-          }}
-        >
-          {personaName}
-        </span>
-      </div>
-    </>
-  );
-}
-
-// ---------------------------------------------------------------------
-// Message row
-// ---------------------------------------------------------------------
-
 function MessageRow({
   turn,
   marginTop,
