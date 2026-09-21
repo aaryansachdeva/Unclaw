@@ -2930,11 +2930,11 @@ function AppMain() {
   // the console where no user ever sees them. Surface them as a dismissible
   // notice above the input bar; mic-permission ones offer a jump to Settings.
   const [voiceNotice, setVoiceNotice] = useState<
-    { text: string; kind: 'mic' | 'camera' | 'generic' } | null
+    { text: string; kind: 'mic' | 'camera' | 'camera-unasked' | 'generic' } | null
   >(null);
   const voiceNoticeTimer = useRef<number | null>(null);
   const showVoiceNotice = useCallback(
-    (text: string, kind: 'mic' | 'camera' | 'generic') => {
+    (text: string, kind: 'mic' | 'camera' | 'camera-unasked' | 'generic') => {
       setVoiceNotice({ text, kind });
       if (voiceNoticeTimer.current) {
         window.clearTimeout(voiceNoticeTimer.current);
@@ -2944,7 +2944,7 @@ function AppMain() {
       // they need a user action (grant access), so they stay until dismissed or
       // until voice actually starts (cleared by the effect below). Generic
       // hiccups self-clear.
-      if (kind !== 'mic') {
+      if (kind !== 'mic' && kind !== 'camera-unasked') {
         voiceNoticeTimer.current = window.setTimeout(() => setVoiceNotice(null), 6000);
       }
     },
@@ -3115,18 +3115,38 @@ function AppMain() {
       }
       return;
     }
-    try {
-      const ok = await window.electronAPI?.camera?.request?.();
-      if (ok === false) {
-        showVoiceNotice('Camera access is off, so she can’t see you.', 'camera');
-        return;
-      }
-    } catch {
-      /* non-electron / older preload: let getUserMedia decide */
+    // The OS check is ADVISORY, never a gate. `askForMediaAccess('camera')`
+    // can come back false in 20ms without ever showing a prompt, leaving the
+    // status on 'not-determined': macOS attributes the request to whatever
+    // launched the app, and when that is a terminal or a background process
+    // that cannot present a prompt, it is refused outright. Gating on that
+    // answer used to stop the camera being tried at all AND sent the user to
+    // a Privacy pane where Unclaw has no row to switch on, because a row only
+    // appears once an app has actually asked. So: short-circuit only on a
+    // real denial, otherwise let getUserMedia be the authority.
+    const cam = window.electronAPI?.camera;
+    let camStatus: string | undefined;
+    try { camStatus = await cam?.getStatus?.(); } catch { /* older preload */ }
+    if (camStatus === 'denied' || camStatus === 'restricted') {
+      showVoiceNotice('Camera access is off for Unclaw. Turn it on in Privacy and Security.', 'camera');
+      return;
     }
+    try { await cam?.request?.(); } catch { /* advisory only */ }
     const started = await camera.start();
     if (!started) {
-      showVoiceNotice(camera.error ?? 'The camera could not be started.', 'camera');
+      let after: string | undefined;
+      try { after = await cam?.getStatus?.(); } catch { /* older preload */ }
+      // Only the permission failure deserves the permission explanation. A
+      // camera that opened and sent nothing has its own message, and telling
+      // someone to relaunch the app would send them chasing the wrong thing.
+      if (camera.errorKind === 'permission' && after === 'not-determined') {
+        showVoiceNotice(
+          'macOS would not let Unclaw ask for the camera, so there is nothing to switch on in Settings yet. Quit and open Unclaw from Applications rather than a terminal, then try again.',
+          'camera-unasked',
+        );
+      } else {
+        showVoiceNotice(camera.error ?? 'The camera could not be started.', 'camera');
+      }
       return;
     }
     setVideoCall(true);
@@ -5878,7 +5898,7 @@ function AppMain() {
           }}
         >
           <span style={{ flex: 1 }}>{voiceNotice.text}</span>
-          {voiceNotice.kind !== 'generic' && (
+          {(voiceNotice.kind === 'mic' || voiceNotice.kind === 'camera') && (
             <button
               type="button"
               onClick={() => {

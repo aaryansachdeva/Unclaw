@@ -22,11 +22,18 @@ export interface CameraFrame {
 
 const FRAME_MAX_EDGE = 640;
 
+/** Why a start failed, so the caller can choose the right thing to say.
+ *  'permission' the OS or the browser refused; 'no-frames' a camera opened
+ *  but never sent a picture; 'missing' there is no camera. */
+export type CameraFailure = 'permission' | 'no-frames' | 'missing' | 'other';
+
 export interface CameraFeed {
   /** True while the stream is live. */
   active: boolean;
   /** Set when start() failed; cleared on the next successful start. */
   error: string | null;
+  /** What kind of failure `error` describes. */
+  errorKind: CameraFailure | null;
   /** The decoding <video>; mount it in a self-view via videoRef. */
   videoRef: React.RefObject<HTMLVideoElement | null>;
   start: () => Promise<boolean>;
@@ -35,12 +42,43 @@ export interface CameraFeed {
   captureFrame: () => Promise<CameraFrame | null>;
 }
 
+/** Whether a stream actually produces a picture, within `ms`. A camera can
+ *  open, report its full resolution, and never deliver a frame.
+ *
+ *  Three seconds is generous on purpose: a working camera settles in about a
+ *  tenth of that, but a Continuity camera waking a phone can take a couple,
+ *  and refusing one of those would be a worse bug than the one this fixes. */
+function deliversFrames(stream: MediaStream, ms = 3000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = document.createElement('video');
+    probe.muted = true;
+    probe.playsInline = true;
+    probe.srcObject = stream;
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      probe.onloadedmetadata = null;
+      probe.srcObject = null;
+      window.clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = window.setTimeout(() => finish(false), ms);
+    probe.onloadedmetadata = () => finish(probe.videoWidth > 0);
+    void probe.play().catch(() => { /* muted autoplay; metadata still fires */ });
+  });
+}
+
+/** Labels that advertise a virtual camera rather than a lens. */
+const VIRTUAL_CAMERA = /virtual|obs\b|elgato|ndi|camo|loopback|snap camera|screen/i;
+
 export function useCameraFeed(): CameraFeed {
   const streamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [active, setActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<CameraFailure | null>(null);
 
   const stop = useCallback(() => {
     const s = streamRef.current;
@@ -54,15 +92,62 @@ export function useCameraFeed(): CameraFeed {
   const start = useCallback(async (): Promise<boolean> => {
     if (streamRef.current) return true;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const shape = {
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30, max: 30 },
+      };
+      let stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: {
-          facingMode: 'user',
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          frameRate: { ideal: 30, max: 30 },
-        },
+        video: { facingMode: 'user', ...shape },
       });
+      // Chromium hands back the FIRST video input, and on a Mac with OBS or
+      // an Elgato installed that is a virtual device with nothing behind it:
+      // the self view is a black rectangle and the model is sent black
+      // frames. Swap to a real lens if we landed on one of those.
+      //
+      // It has to happen AFTER the first stream, not before. Device labels
+      // are withheld until a camera has been granted at least once, so on a
+      // fresh load enumerateDevices returns a list with nothing to tell the
+      // cameras apart by, and picking early always picks the default.
+      const first = stream.getVideoTracks()[0];
+      if (first && VIRTUAL_CAMERA.test(first.label)) {
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const real = devices.find(
+            (d) => d.kind === 'videoinput' && d.label && !VIRTUAL_CAMERA.test(d.label),
+          );
+          if (real) {
+            const better = await navigator.mediaDevices.getUserMedia({
+              audio: false,
+              video: { deviceId: { exact: real.deviceId }, ...shape },
+            });
+            // Opening a camera is not the same as getting a picture out of
+            // it. A device held by another app, or a Continuity camera whose
+            // phone is asleep, hands back a live track that reports its full
+            // resolution and then never delivers a frame. Only take the swap
+            // if a frame actually arrives; otherwise keep what we had.
+            if (await deliversFrames(better)) {
+              for (const t of stream.getTracks()) t.stop();
+              stream = better;
+            } else {
+              for (const t of better.getTracks()) t.stop();
+            }
+          }
+        } catch {
+          // Gone, or in use by something else: keep what we already have.
+        }
+      }
+      // A camera that opens but sends nothing is worse than one that refuses:
+      // the self view is a black box and every frame handed to the model is
+      // black too. Say so instead of pretending the call started.
+      if (!(await deliversFrames(stream))) {
+        for (const t of stream.getTracks()) t.stop();
+        setError('The camera opened but is not sending a picture. Another app may be using it.');
+        setErrorKind('no-frames');
+        setActive(false);
+        return false;
+      }
       streamRef.current = stream;
       const v = videoRef.current;
       if (v) {
@@ -76,6 +161,7 @@ export function useCameraFeed(): CameraFeed {
         t.onended = () => { if (streamRef.current === stream) stop(); };
       }
       setError(null);
+      setErrorKind(null);
       setActive(true);
       return true;
     } catch (err) {
@@ -86,6 +172,9 @@ export function useCameraFeed(): CameraFeed {
           : name === 'NotFoundError'
             ? 'No camera found on this Mac.'
             : 'The camera could not be started.',
+      );
+      setErrorKind(
+        name === 'NotAllowedError' ? 'permission' : name === 'NotFoundError' ? 'missing' : 'other',
       );
       setActive(false);
       return false;
@@ -128,5 +217,5 @@ export function useCameraFeed(): CameraFeed {
 
   useEffect(() => stop, [stop]);
 
-  return { active, error, videoRef, start, stop, captureFrame };
+  return { active, error, errorKind, videoRef, start, stop, captureFrame };
 }

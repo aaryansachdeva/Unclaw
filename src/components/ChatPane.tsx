@@ -752,10 +752,11 @@ function EmptyState() {
  *  The chevron points the way the window's edge is about to travel: right
  *  to push it out and make room for the history, left to pull it back in.
  *
- *  Big enough to see and to hit without aiming, and it holds a steady glass
- *  at rest rather than hiding until hovered: it is the only way in to the
- *  history from the stage, so a control nobody notices is a feature nobody
- *  finds. It still lifts under the cursor. */
+ *  The glyph alone, with no surface under it: a panel of glass parked over
+ *  her shoulder is a permanent object in the frame, and the chevron says
+ *  everything the panel was saying. It keeps a drop shadow so it holds
+ *  against a bright shirt, a hit area far bigger than it draws, and a glass
+ *  backing that fades in under the cursor so it still feels like a control. */
 export function ChatPaneEdgeTab({
   open,
   onToggle,
@@ -776,20 +777,17 @@ export function ChatPaneEdgeTab({
         right: 0,
         top: '50%',
         transform: 'translateY(-50%)',
-        width: 26,
+        width: 30,
         height: 78,
-        // Flat against the edge it is attached to, rounded on the side
-        // facing her, so it reads as part of that edge and not a floating
-        // pill that happens to be near it.
         borderRadius: '11px 0 0 11px',
-        background: 'rgba(40, 48, 65, 0.62)',
-        backdropFilter: 'blur(32px) saturate(1.7)',
-        WebkitBackdropFilter: 'blur(32px) saturate(1.7)',
-        border: '1px solid rgba(255, 255, 255, 0.13)',
-        borderRight: 'none',
-        boxShadow: '0 2px 12px rgba(0, 0, 0, 0.32)',
+        background: 'transparent',
+        border: 'none',
         color: 'var(--text-primary)',
-        opacity: 0.92,
+        opacity: 0.86,
+        // No surface, so the glyph carries its own contrast the way the
+        // hover-only widget labels do (DESIGN.md: text-shadow over backdrop
+        // where possible).
+        filter: 'drop-shadow(0 1px 3px rgba(0, 0, 0, 0.75))',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -797,18 +795,16 @@ export function ChatPaneEdgeTab({
         padding: 0,
         pointerEvents: 'auto',
         transition:
-          'opacity 0.18s var(--ease-out-quart), background 0.18s var(--ease-out-quart), color 0.18s var(--ease-out-quart)',
+          'opacity 0.18s var(--ease-out-quart), background 0.18s var(--ease-out-quart)',
         WebkitAppRegion: 'no-drag',
       } as React.CSSProperties}
       onMouseEnter={(e) => {
         e.currentTarget.style.opacity = '1';
-        e.currentTarget.style.background = 'rgba(40, 48, 65, 0.86)';
-        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.22)';
+        e.currentTarget.style.background = 'rgba(40, 48, 65, 0.55)';
       }}
       onMouseLeave={(e) => {
-        e.currentTarget.style.opacity = '0.92';
-        e.currentTarget.style.background = 'rgba(40, 48, 65, 0.62)';
-        e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.13)';
+        e.currentTarget.style.opacity = '0.86';
+        e.currentTarget.style.background = 'transparent';
       }}
     >
       <Icon size={18} strokeWidth={2.4} />
