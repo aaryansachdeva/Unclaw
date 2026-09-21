@@ -463,7 +463,7 @@ export function ChatPane({
           <div
             style={{
               position: 'absolute',
-              left: 16,
+              left: 18,
               right: 18,
               // The bar's own box, not the band: the band includes the bar's
               // 16px bottom margin, and centring in that would sit the name
@@ -471,32 +471,13 @@ export function ChatPane({
               bottom: 16,
               height: barHeight,
               display: 'flex',
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
+              flexDirection: 'column',
+              justifyContent: 'center',
+              alignItems: 'flex-end',
+              gap: 3,
               zIndex: 6,
             }}
           >
-            {/* Controls on the pane's own left edge, away from the name:
-                things you do on one side, what you are looking at on the
-                other, so neither has to be read around the other. */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flex: 'none' }}>
-              <FootAction label="Clear this conversation" onClick={onResetChat}>
-                <RotateCcw size={14} strokeWidth={2} />
-              </FootAction>
-              <FootAction label="New conversation" onClick={onNewChat}>
-                <Plus size={15} strokeWidth={2} />
-              </FootAction>
-              <FootAction
-                label="Browse conversations"
-                onClick={() => setBrowsing((b) => !b)}
-                active={browsing}
-              >
-                <MessagesSquare size={14} strokeWidth={2} />
-              </FootAction>
-            </div>
-
             <div
               style={{
                 display: 'flex',
@@ -504,7 +485,7 @@ export function ChatPane({
                 alignItems: 'flex-end',
                 gap: 3,
                 minWidth: 0,
-                flex: 1,
+                width: '100%',
               }}
             >
               <span
@@ -587,6 +568,22 @@ export function ChatPane({
                   {openChat?.name ?? personaName}
                 </button>
               )}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginTop: 2 }}>
+              <FootAction label="Clear this conversation" onClick={onResetChat}>
+                <RotateCcw size={14} strokeWidth={2} />
+              </FootAction>
+              <FootAction label="New conversation" onClick={onNewChat}>
+                <Plus size={15} strokeWidth={2} />
+              </FootAction>
+              <FootAction
+                label="Browse conversations"
+                onClick={() => setBrowsing((b) => !b)}
+                active={browsing}
+              >
+                <MessagesSquare size={14} strokeWidth={2} />
+              </FootAction>
             </div>
           </div>
         </motion.aside>
