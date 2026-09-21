@@ -33,6 +33,27 @@ interface Stored {
 
 export const NEW_CHAT_NAME = 'New chat';
 
+/** A title for a conversation, from the first thing the user said.
+ *
+ *  Cut at a word so it never ends mid-syllable, with the openers people
+ *  start a sentence with but never want in a title taken off the front, and
+ *  trailing punctuation dropped. "hey can you explain the neck seam thing?"
+ *  becomes "Explain the neck seam thing". */
+export function titleFrom(line: string): string {
+  let t = line.replace(/\s+/g, ' ').trim();
+  // Openers, stripped repeatedly: "hey, can you ..." sheds both.
+  const opener = /^(hey|hi|hello|yo|ok|okay|so|um|uh|please|pls|can you|could you|would you|will you|i want you to|i need you to|tell me|help me)\b[\s,:-]*/i;
+  for (let i = 0; i < 3 && opener.test(t); i++) t = t.replace(opener, '');
+  if (!t) t = line.replace(/\s+/g, ' ').trim();
+  if (t.length > 38) {
+    const cut = t.slice(0, 38);
+    const space = cut.lastIndexOf(' ');
+    t = (space > 18 ? cut.slice(0, space) : cut).trim();
+  }
+  t = t.replace(/[\s.,;:!?'"\-]+$/, '');
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : NEW_CHAT_NAME;
+}
+
 function indexKey(instanceId: string): string {
   return `unclaw.chats.${instanceId}`;
 }
@@ -183,9 +204,7 @@ export function useChatSessions(instanceId: string): ChatSessionsAPI {
     const cur = stateRef.current;
     const open = cur.chats.find((c) => c.id === cur.currentId);
     if (!open) return;
-    const named = open.autoNamed && firstUserLine
-      ? firstUserLine.replace(/\s+/g, ' ').trim().slice(0, 48)
-      : null;
+    const named = open.autoNamed && firstUserLine ? titleFrom(firstUserLine) : null;
     if (!named && Date.now() - open.updatedAt < 30_000) return;
     write({
       ...cur,

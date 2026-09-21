@@ -292,6 +292,14 @@ textarea::placeholder {
 /* Thin ghost scrollbar for the chat history pane. WebKit-only —
    Firefox uses scrollbar-width below. The track is invisible until
    the user hovers the pane, so the resting state stays clean. */
+/* Renaming a conversation selects the whole title so it can be typed over.
+   Chromium's default selection is a hard blue block that belongs to no other
+   surface in the app, so the highlight uses the accent instead. */
+.chat-name-input::selection {
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  color: var(--text-primary);
+}
+
 .chat-pane-scroll {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.12) transparent;

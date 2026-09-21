@@ -463,7 +463,7 @@ export function ChatPane({
           <div
             style={{
               position: 'absolute',
-              left: 18,
+              left: 16,
               right: 18,
               // The bar's own box, not the band: the band includes the bar's
               // 16px bottom margin, and centring in that would sit the name
@@ -471,77 +471,17 @@ export function ChatPane({
               bottom: 16,
               height: barHeight,
               display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'center',
-              alignItems: 'flex-end',
-              gap: 4,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
               zIndex: 6,
             }}
           >
-            <span
-              style={{
-                fontSize: 10,
-                fontWeight: 700,
-                letterSpacing: '0.13em',
-                textTransform: 'uppercase',
-                color: 'var(--text-ghost)',
-              }}
-            >
-              {personaName}
-            </span>
-
-            {renaming ? (
-              <input
-                autoFocus
-                defaultValue={openChat?.name ?? ''}
-                onBlur={(e) => {
-                  if (openChat) onRenameChat?.(openChat.id, e.currentTarget.value);
-                  setRenaming(false);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur();
-                  if (e.key === 'Escape') { setRenaming(false); }
-                }}
-                style={{
-                  width: '100%',
-                  textAlign: 'right',
-                  background: 'rgba(255,255,255,0.06)',
-                  border: '1px solid var(--glass-border, rgba(255,255,255,0.12))',
-                  borderRadius: 8,
-                  color: 'var(--text-primary)',
-                  font: 'inherit',
-                  fontSize: 16,
-                  padding: '3px 8px',
-                  outline: 'none',
-                }}
-              />
-            ) : (
-              <button
-                type="button"
-                onClick={() => setRenaming(true)}
-                title="Rename this conversation"
-                style={{
-                  maxWidth: '100%',
-                  background: 'transparent',
-                  border: 'none',
-                  padding: 0,
-                  color: 'var(--text-primary)',
-                  font: 'inherit',
-                  fontSize: 18,
-                  fontWeight: 500,
-                  letterSpacing: '-0.02em',
-                  textAlign: 'right',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {openChat?.name ?? personaName}
-              </button>
-            )}
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginTop: 2 }}>
+            {/* Controls on the pane's own left edge, away from the name:
+                things you do on one side, what you are looking at on the
+                other, so neither has to be read around the other. */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flex: 'none' }}>
               <FootAction label="Clear this conversation" onClick={onResetChat}>
                 <RotateCcw size={14} strokeWidth={2} />
               </FootAction>
@@ -555,6 +495,98 @@ export function ChatPane({
               >
                 <MessagesSquare size={14} strokeWidth={2} />
               </FootAction>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-end',
+                gap: 3,
+                minWidth: 0,
+                flex: 1,
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 10,
+                  fontWeight: 700,
+                  letterSpacing: '0.13em',
+                  textTransform: 'uppercase',
+                  color: 'var(--text-ghost)',
+                }}
+              >
+                {personaName}
+              </span>
+
+              {renaming ? (
+                // Editing keeps the title exactly where it was reading:
+                // same size, same weight, same right edge. Only a rule
+                // appears under it, so the name does not jump into a box
+                // and back out again.
+                <input
+                  autoFocus
+                  className="chat-name-input"
+                  defaultValue={openChat?.name ?? ''}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onBlur={(e) => {
+                    if (openChat) onRenameChat?.(openChat.id, e.currentTarget.value);
+                    setRenaming(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                    if (e.key === 'Escape') setRenaming(false);
+                  }}
+                  style={{
+                    width: '100%',
+                    textAlign: 'right',
+                    background: 'transparent',
+                    border: 'none',
+                    borderBottom: '1px solid color-mix(in srgb, var(--accent) 60%, transparent)',
+                    borderRadius: 0,
+                    color: 'var(--text-primary)',
+                    font: 'inherit',
+                    fontSize: 18,
+                    fontWeight: 500,
+                    letterSpacing: '-0.02em',
+                    padding: '0 0 2px',
+                    outline: 'none',
+                    caretColor: 'var(--accent)',
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setRenaming(true)}
+                  title="Rename this conversation"
+                  style={{
+                    maxWidth: '100%',
+                    background: 'transparent',
+                    border: 'none',
+                    borderBottom: '1px solid transparent',
+                    padding: '0 0 2px',
+                    color: 'var(--text-primary)',
+                    font: 'inherit',
+                    fontSize: 18,
+                    fontWeight: 500,
+                    letterSpacing: '-0.02em',
+                    textAlign: 'right',
+                    cursor: 'text',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    transition: 'border-color 0.15s var(--ease-out-quart)',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.borderBottomColor = 'rgba(255,255,255,0.18)';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.borderBottomColor = 'transparent';
+                  }}
+                >
+                  {openChat?.name ?? personaName}
+                </button>
+              )}
             </div>
           </div>
         </motion.aside>
