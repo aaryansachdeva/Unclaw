@@ -802,39 +802,50 @@ export function ChatPaneEdgeTab({
         WebkitAppRegion: 'no-drag',
       } as React.CSSProperties}
     >
-      {/* The lit strip is its own layer so only IT fades. Put the opacity on
-          the button and the chevron would fade out with it, which is the one
-          thing that has to stay visible at rest.
+      {/* Three layers, and none of them is a rectangle.
           
-          It has FOUR edges and three of them have to disappear. A flat band
-          reads as a grey rectangle pasted over her: the version before this
-          had a hard vertical line down its left side and a wash of white
-          that belonged to no material in the app. So the fill hugs the
-          right edge and dissolves leftward into the scene, the mask takes
-          the top and bottom away, and what is left is frosted slate, the
-          same family as every other surface here, with real blur behind it
-          so it picks up the room rather than greying it out. The one edge
-          that survives is the window's own, carrying a hairline rail. */}
+          The GLOW is an ellipse pinned to the window's edge and centred on
+          the chevron, so the light has a source instead of being a column
+          of even grey. The same ellipse masks the blur, which is the part
+          that matters: a backdrop-filter on a box keeps the box's shape
+          whatever you paint on it, so without the mask there is still a
+          rectangle there, just a blurred one. */}
       <span
         aria-hidden
         style={{
           position: 'absolute',
           inset: 0,
           backgroundImage:
-            'linear-gradient(270deg, rgba(40,48,65,0.82) 0%, rgba(40,48,65,0.48) 38%, rgba(40,48,65,0.14) 72%, rgba(40,48,65,0) 100%)',
-          backdropFilter: 'blur(16px) saturate(1.5)',
-          WebkitBackdropFilter: 'blur(16px) saturate(1.5)',
-          boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.22)',
-          // One mask for both ends AND the leftward falloff of the blur, so
-          // the glass itself dissolves instead of stopping on a line.
+            'radial-gradient(135% 54% at 100% 50%, rgba(40,48,65,0.92) 0%, rgba(40,48,65,0.46) 36%, rgba(40,48,65,0) 74%)',
+          backdropFilter: 'blur(18px) saturate(1.55)',
+          WebkitBackdropFilter: 'blur(18px) saturate(1.55)',
           WebkitMaskImage:
-            'linear-gradient(180deg, transparent 0%, #000 17%, #000 83%, transparent 100%), linear-gradient(270deg, #000 0%, #000 45%, transparent 100%)',
-          WebkitMaskComposite: 'source-in',
+            'radial-gradient(135% 54% at 100% 50%, #000 0%, #000 40%, transparent 78%)',
           maskImage:
-            'linear-gradient(180deg, transparent 0%, #000 17%, #000 83%, transparent 100%), linear-gradient(270deg, #000 0%, #000 45%, transparent 100%)',
-          maskComposite: 'intersect',
+            'radial-gradient(135% 54% at 100% 50%, #000 0%, #000 40%, transparent 78%)',
           opacity: lit ? 1 : 0,
-          transition: 'opacity 0.24s var(--ease-out-quart)',
+          transition: 'opacity 0.26s var(--ease-out-quart)',
+          pointerEvents: 'none',
+        }}
+      />
+      {/* The RAIL: a line of light on the window's own edge, brightest at
+          the chevron and gone by both ends, growing out from the middle as
+          it arrives. A uniform 1px border would just be a border. */}
+      <span
+        aria-hidden
+        style={{
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          right: 0,
+          width: 1.5,
+          backgroundImage:
+            'linear-gradient(180deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.34) 50%, rgba(255,255,255,0) 100%)',
+          opacity: lit ? 1 : 0,
+          transform: `scaleY(${lit ? 1 : 0.55})`,
+          transformOrigin: 'center',
+          transition:
+            'opacity 0.26s var(--ease-out-quart), transform 0.34s var(--ease-out-quart)',
           pointerEvents: 'none',
         }}
       />
@@ -845,11 +856,16 @@ export function ChatPaneEdgeTab({
           position: 'relative',
           color: 'var(--text-primary)',
           opacity: lit ? 1 : 0.92,
+          // A lean, not a jump: two pixels the way the window's edge is
+          // about to travel, so the glyph answers the cursor and says which
+          // direction this is going before it goes.
+          transform: `translateX(${lit ? (open ? -2 : 2) : 0}px)`,
           // No surface under it, so the glyph carries its own contrast the
           // way the hover-only widget labels do (DESIGN.md: text-shadow over
           // backdrop where possible).
           filter: 'drop-shadow(0 1px 4px rgba(0,0,0,0.9)) drop-shadow(0 0 10px rgba(0,0,0,0.55))',
-          transition: 'opacity 0.2s var(--ease-out-quart)',
+          transition:
+            'opacity 0.2s var(--ease-out-quart), transform 0.32s var(--ease-out-quart)',
         }}
       />
     </button>
