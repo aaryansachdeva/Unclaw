@@ -9,7 +9,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Newspaper, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Newspaper, ChevronLeft, ChevronRight, RotateCcw, Plus, MessagesSquare, X } from 'lucide-react';
 import type { Turn } from '../hooks/useChatMemory';
 import { PulseGrid } from './PulseGrid';
 
@@ -43,6 +43,31 @@ interface ChatPaneProps {
   /** The input bar's measured height. The pane's foot is built to the same
    *  height so the two bottoms sit on one line across the window. */
   barHeight?: number;
+  /** Every conversation this character has, newest first, for the browse
+   *  list in the foot. */
+  chats?: ChatListItem[];
+  currentChatId?: string;
+  onNewChat?: () => void;
+  onSwitchChat?: (id: string) => void;
+  onRenameChat?: (id: string, name: string) => void;
+  onDeleteChat?: (id: string) => void;
+  /** Empty the open conversation without leaving it. */
+  onResetChat?: () => void;
+}
+
+export interface ChatListItem {
+  id: string;
+  name: string;
+  updatedAt: number;
+}
+
+/** "2h", "3d", "just now". The browse list has no room for a date. */
+function ago(ts: number): string {
+  const s = Math.max(0, Date.now() - ts) / 1000;
+  if (s < 90) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  if (s < 86400) return `${Math.round(s / 3600)}h`;
+  return `${Math.round(s / 86400)}d`;
 }
 
 export function ChatPane({
@@ -54,7 +79,21 @@ export function ChatPane({
   escalating,
   onResizeStart,
   barHeight = 96,
+  chats,
+  currentChatId,
+  onNewChat,
+  onSwitchChat,
+  onRenameChat,
+  onDeleteChat,
+  onResetChat,
 }: ChatPaneProps) {
+  const [browsing, setBrowsing] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const openChat = chats?.find((c) => c.id === currentChatId);
+  // Closing the pane should not leave a menu open behind it for next time.
+  useEffect(() => {
+    if (!open) { setBrowsing(false); setRenaming(false); }
+  }, [open]);
   // The bar sits 16 up from the bottom, so its top edge is that plus its own
   // height. The pane's foot is the same band, which is what puts the two
   // bottoms on one line and gives the history a floor to start above.
@@ -328,12 +367,99 @@ export function ChatPane({
             )}
           </div>
 
-          {/* The foot. Whose conversation this is, named at the bottom of
-              its own column rather than the top, in a band built to the
-              input bar's measured height so the two bottoms sit on one line
-              across the window and the history has a floor to start above.
-              No close button: the edge handle already closes this, and two
-              ways to do it a few hundred pixels apart is one too many. */}
+          {/* Browse. Sits above the foot inside the pane, because a menu
+              that escapes a 320px column has nowhere to go. */}
+          {browsing && chats && chats.length > 0 && (
+            <>
+              <div
+                onClick={() => setBrowsing(false)}
+                style={{ position: 'absolute', inset: 0, zIndex: 4 }}
+              />
+              <div
+                style={{
+                  position: 'absolute',
+                  left: 10,
+                  right: 10,
+                  bottom: barHeight + 24,
+                  maxHeight: '58%',
+                  overflowY: 'auto',
+                  zIndex: 5,
+                  borderRadius: 14,
+                  background: 'var(--glass-bg-panel, rgba(40, 48, 65, 0.82))',
+                  border: '1px solid rgba(255,255,255,0.10)',
+                  backdropFilter: 'blur(32px) saturate(1.6)',
+                  WebkitBackdropFilter: 'blur(32px) saturate(1.6)',
+                  boxShadow: '0 18px 44px -18px rgba(0,0,0,0.7)',
+                  padding: 6,
+                }}
+              >
+                {chats.map((c) => (
+                  <div
+                    key={c.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      borderRadius: 9,
+                      background: c.id === currentChatId ? 'rgba(255,255,255,0.07)' : 'transparent',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => { onSwitchChat?.(c.id); setBrowsing(false); }}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        textAlign: 'left',
+                        background: 'transparent',
+                        border: 'none',
+                        color: 'var(--text-primary)',
+                        font: 'inherit',
+                        fontSize: 13,
+                        padding: '9px 4px 9px 10px',
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {c.name}
+                      <span style={{ color: 'var(--text-ghost)', fontSize: 11, marginLeft: 8 }}>
+                        {ago(c.updatedAt)}
+                      </span>
+                    </button>
+                    {chats.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteChat?.(c.id)}
+                        aria-label={`Delete ${c.name}`}
+                        title="Delete"
+                        style={{
+                          flex: 'none',
+                          background: 'transparent',
+                          border: 'none',
+                          color: 'var(--text-ghost)',
+                          cursor: 'pointer',
+                          padding: '6px 8px',
+                          display: 'inline-flex',
+                        }}
+                      >
+                        <X size={13} strokeWidth={2} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {/* The foot. Whose conversation this is and what it is called,
+              named at the bottom of its own column rather than the top, in a
+              band built to the input bar's measured height so the two
+              bottoms sit on one line across the window and the history has a
+              floor to start above. Right aligned, so the column has an edge
+              to read down and the controls sit under the pane's own side.
+              No close button: the edge handle already does that. */}
           <div
             style={{
               position: 'absolute',
@@ -347,8 +473,9 @@ export function ChatPane({
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'center',
-              gap: 5,
-              pointerEvents: 'none',
+              alignItems: 'flex-end',
+              gap: 4,
+              zIndex: 6,
             }}
           >
             <span
@@ -360,21 +487,75 @@ export function ChatPane({
                 color: 'var(--text-ghost)',
               }}
             >
-              Conversation
-            </span>
-            <span
-              style={{
-                fontSize: 19,
-                fontWeight: 500,
-                letterSpacing: '-0.02em',
-                color: 'var(--text-primary)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
               {personaName}
             </span>
+
+            {renaming ? (
+              <input
+                autoFocus
+                defaultValue={openChat?.name ?? ''}
+                onBlur={(e) => {
+                  if (openChat) onRenameChat?.(openChat.id, e.currentTarget.value);
+                  setRenaming(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                  if (e.key === 'Escape') { setRenaming(false); }
+                }}
+                style={{
+                  width: '100%',
+                  textAlign: 'right',
+                  background: 'rgba(255,255,255,0.06)',
+                  border: '1px solid var(--glass-border, rgba(255,255,255,0.12))',
+                  borderRadius: 8,
+                  color: 'var(--text-primary)',
+                  font: 'inherit',
+                  fontSize: 16,
+                  padding: '3px 8px',
+                  outline: 'none',
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setRenaming(true)}
+                title="Rename this conversation"
+                style={{
+                  maxWidth: '100%',
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  color: 'var(--text-primary)',
+                  font: 'inherit',
+                  fontSize: 18,
+                  fontWeight: 500,
+                  letterSpacing: '-0.02em',
+                  textAlign: 'right',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {openChat?.name ?? personaName}
+              </button>
+            )}
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginTop: 2 }}>
+              <FootAction label="Clear this conversation" onClick={onResetChat}>
+                <RotateCcw size={14} strokeWidth={2} />
+              </FootAction>
+              <FootAction label="New conversation" onClick={onNewChat}>
+                <Plus size={15} strokeWidth={2} />
+              </FootAction>
+              <FootAction
+                label="Browse conversations"
+                onClick={() => setBrowsing((b) => !b)}
+                active={browsing}
+              >
+                <MessagesSquare size={14} strokeWidth={2} />
+              </FootAction>
+            </div>
           </div>
         </motion.aside>
       )}
@@ -726,6 +907,53 @@ function EmptyState() {
  *  everything the panel was saying. It keeps a drop shadow so it holds
  *  against a bright shirt, a hit area far bigger than it draws, and a glass
  *  backing that fades in under the cursor so it still feels like a control. */
+/** One of the foot's small controls. Ghost at rest so the three of them
+ *  read as a quiet row under the name rather than a toolbar. */
+function FootAction({
+  label,
+  onClick,
+  active,
+  children,
+}: {
+  label: string;
+  onClick?: () => void;
+  active?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      style={{
+        width: 26,
+        height: 26,
+        borderRadius: 7,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: active ? 'rgba(255,255,255,0.09)' : 'transparent',
+        border: 'none',
+        color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+        cursor: 'pointer',
+        padding: 0,
+        transition: 'background 0.15s var(--ease-out-quart), color 0.15s var(--ease-out-quart)',
+      }}
+      onMouseEnter={(e) => {
+        e.currentTarget.style.background = 'rgba(255,255,255,0.09)';
+        e.currentTarget.style.color = 'var(--text-primary)';
+      }}
+      onMouseLeave={(e) => {
+        e.currentTarget.style.background = active ? 'rgba(255,255,255,0.09)' : 'transparent';
+        e.currentTarget.style.color = active ? 'var(--text-primary)' : 'var(--text-secondary)';
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
 export function ChatPaneEdgeTab({
   open,
   onToggle,

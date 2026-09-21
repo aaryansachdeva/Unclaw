@@ -8,6 +8,7 @@ import { GlanceColumn } from './components/glance/GlanceColumn';
 import { InputBar, type InputBarHandle } from './components/InputBar';
 import { readArticle, type ArticleRead, type NewsArticle } from './services/news';
 import { ChatPane, ChatPaneEdgeTab } from './components/ChatPane';
+import { useChatSessions, chatMemoryKey } from './hooks/useChatSessions';
 import { WidgetRail } from './components/WidgetRail';
 // Shared color/lighting constants live in CustomizationOverlay; the unified
 // customization surface itself is CustomWardrobe (drives every character now).
@@ -157,7 +158,9 @@ function clearLocalChatHistory(): void {
     const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.startsWith('unclaw.chat.')) keys.push(k);
+      // `unclaw.chat.` covers every conversation's turns, `unclaw.chats.`
+      // the per-character index of them.
+      if (k && (k.startsWith('unclaw.chat.') || k.startsWith('unclaw.chats.'))) keys.push(k);
     }
     keys.forEach((k) => localStorage.removeItem(k));
   } catch { /* ignore */ }
@@ -1370,11 +1373,39 @@ function AppMain() {
   // Marks, a renamed Ava, and base Grace each remember independently (persona
   // collapses every non-Grace/Mark character onto Grace, which would otherwise
   // share one history). On the Add slot there's no live chat; park on base.
-  const memoryKey = currentInstance?.id ?? BASE_INSTANCE_ID;
+  const instanceKey = currentInstance?.id ?? BASE_INSTANCE_ID;
+  // A character can hold several conversations now. The index lives in its own
+  // key; the turns stay under `unclaw.chat.` so the account-reset wipe below
+  // still sweeps them and useChatMemory is handed a longer id, unchanged.
+  const sessions = useChatSessions(instanceKey);
+  const memoryKey = chatMemoryKey(instanceKey, sessions.currentId);
   // Bumped after a cloud chat restore so useChatMemory re-reads localStorage and
   // the visible conversation refreshes without an instance switch.
   const [chatReloadNonce, setChatReloadNonce] = useState(0);
   const memory = useChatMemory(memoryKey, chatReloadNonce);
+
+  // Keep the open conversation's name and its place in the browse list
+  // current: the first thing the user says becomes the title, unless they
+  // have typed one themselves.
+  const turnCount = memory.turns.length;
+  const noteActivityRef = useRef(sessions.noteActivity);
+  noteActivityRef.current = sessions.noteActivity;
+  const namedForKeyRef = useRef(memoryKey);
+  useEffect(() => {
+    // Switching conversations changes the key one render before the turns
+    // catch up, so this fires once holding the PREVIOUS chat's messages.
+    // Naming from those would title every new chat after the old one.
+    if (namedForKeyRef.current !== memoryKey) {
+      namedForKeyRef.current = memoryKey;
+      return;
+    }
+    if (turnCount === 0) return;
+    const firstUser = memory.turns.find((t) => t.role === 'user');
+    noteActivityRef.current(firstUser?.content);
+    // memory.turns is intentionally not a dependency: the count moving is the
+    // signal, and the array identity changes on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turnCount, memoryKey]);
 
   // Cloud-sync chat history (everything but API keys follows the account). The
   // active instance is the only one whose turns change, but we push the whole
@@ -6248,6 +6279,13 @@ function AppMain() {
           escalating={escalating}
           onResizeStart={handlePaneResizeStart}
           barHeight={barHeight}
+          chats={sessions.chats}
+          currentChatId={sessions.currentId}
+          onNewChat={sessions.newChat}
+          onSwitchChat={sessions.switchTo}
+          onRenameChat={sessions.rename}
+          onDeleteChat={sessions.remove}
+          onResetChat={() => memory.clear()}
         />
       )}
 
