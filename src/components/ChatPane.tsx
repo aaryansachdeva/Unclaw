@@ -7,7 +7,7 @@
 // minimal chrome. The contrast against the app's frosted body is what
 // makes it feel premium — control panel next to stage.
 
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Newspaper, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Turn } from '../hooks/useChatMemory';
@@ -765,49 +765,71 @@ export function ChatPaneEdgeTab({
   onToggle: () => void;
 }) {
   const Icon = open ? ChevronLeft : ChevronRight;
+  const [lit, setLit] = useState(false);
   return (
     <button
       type="button"
       onClick={onToggle}
+      onMouseEnter={() => setLit(true)}
+      onMouseLeave={() => setLit(false)}
+      onFocus={() => setLit(true)}
+      onBlur={() => setLit(false)}
       aria-label={open ? 'Close chat history' : 'Open chat history'}
       aria-expanded={open}
       title={open ? 'Close chat history' : 'Open chat history'}
       style={{
         position: 'absolute',
         right: 0,
-        top: '50%',
-        transform: 'translateY(-50%)',
+        // The whole edge is the control, not just the glyph: a tall strip
+        // you can throw the cursor at without aiming, which lights up in one
+        // piece so it reads as a single thing you are about to click. Inset
+        // by 120 top and bottom, which keeps the chevron on the true centre
+        // line of the window while leaving the titlebar and the input bar
+        // their own space.
+        top: 120,
+        bottom: 120,
         width: 30,
-        height: 78,
-        borderRadius: '11px 0 0 11px',
         background: 'transparent',
         border: 'none',
-        color: 'var(--text-primary)',
-        opacity: 0.86,
-        // No surface, so the glyph carries its own contrast the way the
-        // hover-only widget labels do (DESIGN.md: text-shadow over backdrop
-        // where possible).
-        filter: 'drop-shadow(0 1px 3px rgba(0, 0, 0, 0.75))',
+        padding: 0,
+        cursor: 'pointer',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        cursor: 'pointer',
-        padding: 0,
         pointerEvents: 'auto',
-        transition:
-          'opacity 0.18s var(--ease-out-quart), background 0.18s var(--ease-out-quart)',
         WebkitAppRegion: 'no-drag',
       } as React.CSSProperties}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.opacity = '1';
-        e.currentTarget.style.background = 'rgba(40, 48, 65, 0.55)';
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.opacity = '0.86';
-        e.currentTarget.style.background = 'transparent';
-      }}
     >
-      <Icon size={18} strokeWidth={2.4} />
+      {/* The lit strip is its own layer so only IT fades. Put the opacity on
+          the button and the chevron would fade out with it, which is the one
+          thing that has to stay visible at rest. Soft at both ends so the
+          strip has no hard edges to catch the eye when it comes up. */}
+      <span
+        aria-hidden
+        style={{
+          position: 'absolute',
+          inset: 0,
+          backgroundImage:
+            'linear-gradient(180deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.075) 16%, rgba(255,255,255,0.075) 84%, rgba(255,255,255,0) 100%)',
+          opacity: lit ? 1 : 0,
+          transition: 'opacity 0.2s var(--ease-out-quart)',
+          pointerEvents: 'none',
+        }}
+      />
+      <Icon
+        size={22}
+        strokeWidth={2.75}
+        style={{
+          position: 'relative',
+          color: 'var(--text-primary)',
+          opacity: lit ? 1 : 0.92,
+          // No surface under it, so the glyph carries its own contrast the
+          // way the hover-only widget labels do (DESIGN.md: text-shadow over
+          // backdrop where possible).
+          filter: 'drop-shadow(0 1px 4px rgba(0,0,0,0.9)) drop-shadow(0 0 10px rgba(0,0,0,0.55))',
+          transition: 'opacity 0.2s var(--ease-out-quart)',
+        }}
+      />
     </button>
   );
 }
