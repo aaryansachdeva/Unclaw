@@ -2,7 +2,6 @@
 // Claws are the in-app currency (earn by interacting, spend to unlock
 // characters). See services/claws.ts for the server-authoritative balance.
 
-import { motion } from 'framer-motion';
 import clawsIconUrl from '../assets/claws.svg';
 
 // 4-point star clip path for the twinkle sparkles.
@@ -17,14 +16,20 @@ const SPARKLES = [
   { top: '4%', left: '8%', s: 0.26, delay: 2.7 },
 ];
 
+// Both loops run as CSS keyframes (styles.css, `claws-sparkle` and
+// `claws-glint`) that move only transform and opacity, so the compositor
+// plays them without a main-thread style pass or a repaint of the glass
+// capsule behind the icon. They used to be Framer Motion loops, one of them on
+// background-position, which repainted the icon and re-ran the capsule's
+// backdrop blur at display rate for as long as the app was open. The
+// keyframes reproduce the Framer timing exactly: 1.5 s of motion, then a hold
+// (2.6 s for a sparkle, 1.1 s for the glint), with the same easing per segment.
 function Sparkle({ size, top, left, s, delay }: { size: number; top: string; left: string; s: number; delay: number }) {
   const sp = Math.max(4, size * s);
   return (
-    <motion.span
+    <span
       aria-hidden
-      initial={{ scale: 0, opacity: 0, rotate: 0 }}
-      animate={{ scale: [0, 1, 0], opacity: [0, 1, 0], rotate: [0, 90, 140] }}
-      transition={{ duration: 1.5, repeat: Infinity, repeatDelay: 2.6, delay, ease: 'easeInOut' }}
+      className="claws-sparkle"
       style={{
         position: 'absolute',
         top,
@@ -36,7 +41,7 @@ function Sparkle({ size, top, left, s, delay }: { size: number; top: string; lef
         background: 'radial-gradient(circle, #fff 0%, #ffe6cc 55%, transparent 75%)',
         clipPath: STAR,
         pointerEvents: 'none',
-        willChange: 'transform, opacity',
+        animationDelay: `${delay}s`,
       }}
     />
   );
@@ -104,22 +109,37 @@ export function ClawsIcon({
       {/* Specular glint — a thin band of light that sweeps across the claw
           silhouette (masked to the actual shape), like light catching a
           polished surface. Frequent + bright. */}
-      <motion.span
+      <span
         aria-hidden
-        animate={{ backgroundPosition: ['180% 0%', '-80% 0%'] }}
-        transition={{ duration: 1.5, repeat: Infinity, repeatDelay: 1.1, ease: [0.4, 0, 0.2, 1] }}
         style={{
           position: 'absolute',
           inset: 0,
           ...maskStyle,
-          background:
-            'linear-gradient(108deg, transparent 38%, rgba(255,244,228,0.0) 44%, rgba(255,248,235,0.92) 50%, rgba(255,244,228,0.0) 56%, transparent 62%)',
-          backgroundSize: '260% 100%',
           mixBlendMode: 'screen',
           pointerEvents: 'none',
-          willChange: 'background-position',
         }}
-      />
+      >
+        {/* The band itself. It used to be one 260% wide tile swept by
+            background-position from 180% to -80%; here the same repeating
+            tile rides a wide strip that a transform slides along, so the
+            band sits on exactly the same pixels at every moment. The strip
+            is 10.4 icon widths wide (four tiles), starts 8.08
+            widths to the left (the old start offset, two tiles back) and
+            moves 4.16 widths (40% of itself), which is the old sweep. */}
+        <span
+          className="claws-glint"
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: '-808%',
+            width: '1040%',
+            height: '100%',
+            background:
+              'linear-gradient(108deg, transparent 38%, rgba(255,244,228,0.0) 44%, rgba(255,248,235,0.92) 50%, rgba(255,244,228,0.0) 56%, transparent 62%)',
+            backgroundSize: '25% 100%',
+          }}
+        />
+      </span>
       {SPARKLES.map((p, i) => <Sparkle key={i} size={size} {...p} />)}
     </span>
   );

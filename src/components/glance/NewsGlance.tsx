@@ -13,6 +13,7 @@ import { MessageSquareText } from 'lucide-react';
 import { getNews, type NewsArticle } from '../../services/news';
 import { GlanceSection, GlanceRow, GLANCE_META_STYLE } from './GlanceSection';
 import { useCycle } from './useCycle';
+import { useVisibleInterval } from '../../hooks/useVisibleInterval';
 
 const CYCLE_MS = 8000;
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -69,11 +70,8 @@ export const NewsGlance = forwardRef<HTMLDivElement, Props>(function NewsGlance(
     else setOff(true);
   }, []);
 
-  useEffect(() => {
-    void refresh();
-    const id = window.setInterval(() => { void refresh(); }, 30 * 60 * 1000);
-    return () => window.clearInterval(id);
-  }, [refresh]);
+  useEffect(() => { void refresh(); }, [refresh]);
+  useVisibleInterval(() => { void refresh(); }, 30 * 60 * 1000);
   useEffect(() => { if (refreshKey > 0) void refresh(); }, [refreshKey, refresh]);
   useEffect(() => { onLayout?.(); }, [articles, off, onLayout]);
 

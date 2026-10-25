@@ -17,6 +17,7 @@ import type { AutoPlace, WeatherPlace } from '../../services/userSettings';
 import { GlanceSection, GlanceRow, GLANCE_META_STYLE, GLANCE_LABEL_STYLE, GLANCE_ROW_STYLE } from './GlanceSection';
 import { GlanceSearch, GlanceAddButton, GlanceHeaderAdd, GlanceRemoveButton } from './GlanceSearch';
 import { useCycle } from './useCycle';
+import { useVisibleInterval } from '../../hooks/useVisibleInterval';
 
 const CYCLE_MS = 6000;
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -102,10 +103,7 @@ export const WeatherGlance = forwardRef<HTMLDivElement, Props>(function WeatherG
   }, []);
 
   useEffect(() => { void refresh(); }, [listKey, refresh]);
-  useEffect(() => {
-    const id = window.setInterval(() => { void refresh(); }, 10 * 60 * 1000);
-    return () => window.clearInterval(id);
-  }, [refresh]);
+  useVisibleInterval(() => { void refresh(); }, 10 * 60 * 1000);
   useEffect(() => { if (refreshKey > 0) void refresh(); }, [refreshKey, refresh]);
   useEffect(() => { onLayout?.(); }, [slots, adding, onLayout]);
   useEffect(() => { if (!open) { setAdding(false); setSelectedId(null); } }, [open]);

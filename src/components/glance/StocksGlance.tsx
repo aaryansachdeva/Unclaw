@@ -14,6 +14,7 @@ import { getStocks, searchSymbols, MAX_SYMBOLS, SYMBOL_RE, type StockQuote, type
 import { GlanceSection, GlanceRow, GLANCE_META_STYLE, GLANCE_ROW_STYLE } from './GlanceSection';
 import { GlanceSearch, GlanceAddButton, GlanceHeaderAdd, GlanceRemoveButton } from './GlanceSearch';
 import { useCycle } from './useCycle';
+import { useVisibleInterval } from '../../hooks/useVisibleInterval';
 
 const CYCLE_MS = 5000;
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -82,10 +83,7 @@ export const StocksGlance = forwardRef<HTMLDivElement, Props>(function StocksGla
   // Refetch when the set of tickers changes; a reorder is display only.
   const setKey = symbols ? [...symbols].sort().join(',') : '';
   useEffect(() => { void refresh(); }, [setKey, refresh]);
-  useEffect(() => {
-    const id = window.setInterval(() => { void refresh(); }, 10 * 60 * 1000);
-    return () => window.clearInterval(id);
-  }, [refresh]);
+  useVisibleInterval(() => { void refresh(); }, 10 * 60 * 1000);
   useEffect(() => { if (refreshKey > 0) void refresh(); }, [refreshKey, refresh]);
   useEffect(() => { onLayout?.(); }, [quotes, off, adding, onLayout]);
   useEffect(() => { if (!open) setAdding(false); }, [open]);

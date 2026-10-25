@@ -256,7 +256,7 @@ const OVERLAY_HTML = `<!DOCTYPE html>
 </script></body></html>`;
 
 // ---------------------------------------------------------------------
-// Pre-warm the overlay window at app start
+// Build the overlay window once, then reuse it
 // ---------------------------------------------------------------------
 //
 // Constructing a fresh BrowserWindow on every shortcut press is what
@@ -264,7 +264,8 @@ const OVERLAY_HTML = `<!DOCTYPE html>
 // the desktop tree, re-stack, recompose. The fix used by every polished
 // Electron screenshot tool (e.g. nashaofu/screenshots) is:
 //
-//   1) Create the overlay BrowserWindow ONCE at app startup, hidden.
+//   1) Create the overlay BrowserWindow ONCE, hidden. Since 2026-10 that
+//      happens on the first shortcut press rather than at app startup.
 //   2) Reuse it across captures: hide on commit/cancel, show on next.
 //   3) Use `type: 'toolbar'` on Win32, a Win32 toolbar window has
 //      different DWM stack handling than the default WS_OVERLAPPED
@@ -639,9 +640,9 @@ function createWindow() {
     //      so the red button closes this NSWindow directly. It never reaches
     //      the renderer's `window:close` IPC, which is the only other place
     //      that calls app.quit().
-    //   2. window-all-closed never fires anyway: createOverlayWindow() warms
-    //      the screenshot overlay at startup and that hidden BrowserWindow
-    //      stays open for the app's whole life, so "all closed" is never true.
+    //   2. window-all-closed cannot be relied on: once the screenshot
+    //      overlay has been opened, that hidden BrowserWindow stays open for
+    //      the app's whole life, so "all closed" is never true.
     //
     // Net effect before this line existed: red button closed the window and
     // nothing else happened. No before-quit, no teardown, app idle in the
@@ -1944,9 +1945,10 @@ app.whenReady().then(() => {
   // pass); behavior is unchanged by removing it.
   session.defaultSession.setDevicePermissionHandler(() => false);
 
-  // Pre-warm the overlay window now so the first Ctrl+Shift+G is fast
-  // and visually clean.
-  createOverlayWindow();
+  // The overlay window is created on the first shortcut press, not here:
+  // warmed at boot it held a whole renderer process (~75 MB, never
+  // throttled) for the app's life to save one cold open. triggerScreenshot()
+  // builds it and waits for its ready signal; every later press reuses it.
 
   const registered = globalShortcut.register(SCREENSHOT_SHORTCUT, () => {
     void triggerScreenshot();
@@ -2062,10 +2064,14 @@ app.on('window-all-closed', () => {
   // Mac menubar/background app. Closing the window means the user is
   // done; quit (the before-quit hook below owns the full teardown).
   //
-  // NOTE: this is a backstop, not the live path. The screenshot overlay is
-  // warmed at startup and stays open for the app's life, so "all windows
-  // closed" is never actually true. mainWindow's own `closed` handler is
-  // what quits us. Do not add a third quit trigger that depends on this one.
+  // NOTE: this is a backstop, not the live path. mainWindow's own `closed`
+  // handler is what quits us. Once the screenshot overlay has been opened it
+  // stays open (hidden) for the app's life, so this never fires; before that
+  // it fires right after the `closed` handler's quit, and a second
+  // app.quit() would re-enter before-quit with the teardown flag already
+  // set, skipping its preventDefault and cutting the async shutdown short.
+  // Hence the `quitting` guard. Do not add a third quit trigger.
+  if (quitting) return;
   app.quit();
 });
 

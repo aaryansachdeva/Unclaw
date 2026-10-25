@@ -50,6 +50,7 @@ import { chatViaSoul, streamChatViaSoul, speakViaSoul, fireIdle, fetchCurrentBod
 import { CharacterSetupPanel, displayNameFromExport } from './components/CharacterSetupPanel';
 import { startPassthroughBridge } from './services/passthrough';
 import { useReminderAlerts } from './hooks/useReminderAlerts';
+import { useVisibleInterval } from './hooks/useVisibleInterval';
 import { buildReminderTemplate } from './services/reminderTemplate';
 import { usePassthroughPrefs } from './hooks/usePassthroughPrefs';
 import { pollNextEscalation } from './services/escalation';
@@ -1062,7 +1063,6 @@ function AppMain() {
   // so a completed or deleted row leaves the glance immediately.
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [greetingHeight, setGreetingHeight] = useState(150);
-  const [stocksDayPct, setStocksDayPct] = useState<number | null>(null);
 
   // Auth session, fetched at app start from safeStorage.
   //   undefined: still resolving (don't render anything auth-dependent)
@@ -4572,26 +4572,19 @@ function AppMain() {
   useEffect(() => {
     if (!onboardingComplete) return undefined;
     void refreshCustomWidgets();
-    const id = window.setInterval(() => { void refreshCustomWidgets(); }, 60_000);
-    return () => window.clearInterval(id);
   }, [onboardingComplete, refreshKey, refreshCustomWidgets]);
+  // The slow beat only keeps the column current, so it sleeps while the
+  // window is hidden and catches up on return (hooks/useVisibleInterval).
+  useVisibleInterval(() => { void refreshCustomWidgets(); }, 60_000, onboardingComplete);
 
-  useEffect(() => {
-    if (connectionState !== 'connected') return;
-    let cancelled = false;
-    const fetchStocks = async () => {
-      const s = await getStocks();
-      if (cancelled) return;
-      if (s.available && s.data && s.data.quotes.length > 0) {
-        const avg = s.data.quotes.reduce((acc, q) => acc + q.change_pct, 0)
-          / s.data.quotes.length;
-        setStocksDayPct(avg);
-      }
-    };
-    void fetchStocks();
-    const id = window.setInterval(fetchStocks, 60_000);
-    return () => { cancelled = true; window.clearInterval(id); };
-  }, [connectionState]);
+  // Keeps soul's stocks cache warm for the chat model's get_cached_stocks
+  // tool even when the stocks glance is not in the column (soul serves the
+  // cache for an hour, so most of these are local reads). The result used
+  // to feed a day-change badge that no longer exists, so nothing here is
+  // drawn; it sleeps while the window is hidden and catches up on return.
+  const stocksLive = connectionState === 'connected';
+  useEffect(() => { if (stocksLive) void getStocks(); }, [stocksLive]);
+  useVisibleInterval(() => { void getStocks(); }, 60_000, stocksLive);
 
   const handleClearMemory = useCallback(() => {
     if (memory.turns.length === 0) return;
@@ -4605,7 +4598,7 @@ function AppMain() {
   const handleToggleWidget = useCallback((key: SheetKey) => {
     // Widgets (ambient panels + wardrobe) are locked until onboarding is done,
     // so slash commands / keyboard / the rail can't open them early.
-    if (!onboardingComplete) return;
+    if (!onboardingComplete) return undefined;
     if (key === 'wardrobe') {
       // Force the chat pane closed so the customization overlay
       // spans the whole workspace, not the pre-shrunk window.

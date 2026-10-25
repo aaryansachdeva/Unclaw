@@ -33,6 +33,7 @@ import { Plus, SlidersHorizontal, Check } from 'lucide-react';
 
 import type { SheetKey } from '../../hooks/useSheet';
 import type { Reminder } from '../../services/reminders';
+import { parseWhen } from '../../services/reminderSchedule';
 import type { NewsArticle } from '../../services/news';
 import { readGlancePrefs, type GlancePrefs } from '../../services/userSettings';
 import {
@@ -103,10 +104,30 @@ export function GlanceColumn({
   const [layout, setLayout] = useState<GlanceLayout>(() => loadGlanceLayout());
   const [editing, setEditing] = useState(false);
 
+  // Only the reminders glance reads `now`, and everything it derives from it
+  // (today, the calendar's today, a timed reminder turning overdue) changes
+  // on a minute boundary or at a reminder's own instant. Wake at whichever
+  // comes first rather than every second: a 1 s tick re-rendered the whole
+  // column 60 times a minute for nothing. Local minutes line up with epoch
+  // minutes (every UTC offset is whole minutes), so midnight is covered.
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+    setNow(new Date());
+    let id = 0;
+    const arm = () => {
+      const t = Date.now();
+      let next = (Math.floor(t / 60_000) + 1) * 60_000;
+      for (const r of reminders ?? []) {
+        const w = parseWhen(r.when_iso);
+        if (!w || w.dateOnly) continue;
+        const at = w.at.getTime();
+        // Overdue is `at < now`, so the first instant that shows it is at + 1.
+        if (at >= t && at + 1 < next) next = at + 1;
+      }
+      id = window.setTimeout(() => { setNow(new Date()); arm(); }, next - t + 20);
+    };
+    arm();
+    return () => window.clearTimeout(id);
+  }, [reminders]);
 
   const updateLayout = useCallback((next: GlanceLayout) => {
     setLayout(next);

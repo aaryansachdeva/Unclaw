@@ -11,7 +11,7 @@
 //
 // Caret color: #D22F2D (the user's punchy red).
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const WORD = 'unclaw';
 
@@ -23,6 +23,9 @@ const TYPE_INTERVAL_MS = 110;
 // caret blinking on an empty space first (sets the "terminal is
 // about to type" mood).
 const TYPE_START_DELAY_MS = 240;
+
+// Half of the caret's 1.05 s blink cycle: on this long, then off this long.
+const CARET_HALF_PERIOD_MS = 525;
 
 export function TypewriterTitle() {
   const [typed, setTyped] = useState('');
@@ -47,6 +50,28 @@ export function TypewriterTitle() {
       if (intervalId !== null) window.clearInterval(intervalId);
     };
   }, []);
+
+  // The blink after typing: on for the first half of each 1.05 s cycle, off
+  // for the second, exactly what `typewriter-caret-blink 1.05s steps(2,
+  // start)` drew. It is a plain two-per-second opacity toggle rather than a
+  // CSS animation because a running animation makes Chromium recalculate
+  // style on every main frame, and the page draws one per character frame
+  // (24 fps): measured 29 style passes and ~12 ms of renderer main thread a
+  // second while this screen sat idle, against 2 passes for the toggle.
+  // Reduced motion keeps the caret steady, as the blanket CSS rule did.
+  const caretRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const el = caretRef.current;
+    if (!done || !el) return undefined;
+    el.style.opacity = '1';
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
+    let on = true;
+    const id = window.setInterval(() => {
+      on = !on;
+      el.style.opacity = on ? '1' : '0';
+    }, CARET_HALF_PERIOD_MS);
+    return () => window.clearInterval(id);
+  }, [done]);
 
   return (
     <div
@@ -79,6 +104,7 @@ export function TypewriterTitle() {
     >
       <span>{typed}</span>
       <span
+        ref={caretRef}
         aria-hidden
         style={{
           // Underscore-style caret: thin horizontal rectangle sitting
@@ -98,9 +124,9 @@ export function TypewriterTitle() {
           background: '#D22F2D',
           boxShadow: '0 0 6px rgba(210, 47, 45, 0.50)',
           borderRadius: 1,
-          animation: done
-            ? 'typewriter-caret-blink 1.05s steps(2, start) infinite'
-            : 'none',
+          // Its own compositor layer, so each blink is a layer opacity
+          // change and never a repaint of the glowing caret.
+          willChange: 'opacity',
         }}
       />
     </div>
