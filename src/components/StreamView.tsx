@@ -94,8 +94,8 @@ export function StreamView({ videoParentRef, connectionState }: StreamViewProps)
   // Dev/live-tuning console surface:
   //   __unclawStream.gamut(false)  toggle the P3 match without a reload
   //   __unclawStream.sample()      decoded center-patch RGB (see helper above)
-  // Stream lease. Unclaw renders to exactly ONE place at a time; when a phone
-  // (later a VS Code panel) takes the lease the desktop releases the surface
+  // Stream lease. Unclaw renders to exactly ONE place at a time; when the
+  // Chrome side panel takes the lease the desktop releases the surface
   // so Unreal's frames reach the H.264 encoder instead. Our last frame stays
   // frozen underneath the overlay below — that is deliberate, not a stall.
   const [lease, setLease] = useState<'local' | 'remote'>('local');

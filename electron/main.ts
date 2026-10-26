@@ -646,7 +646,7 @@ function createWindow() {
     //
     // Net effect before this line existed: red button closed the window and
     // nothing else happened. No before-quit, no teardown, app idle in the
-    // Dock with soul, coturn and UE (at ~80% CPU) still running.
+    // Dock with soul and UE (at ~80% CPU) still running.
     app.quit();
   });
 }
@@ -685,14 +685,14 @@ ipcMain.handle('stream-lease:get', () => (
   { holder: streamLease.current(), players: streamLease.players() }
 ));
 
-// Desktop "Disconnect" button: hang up on every remote viewer. soul closes
-// the bridges and tells the Worker, active_players empties, and the lease
-// poller reclaims the direct path on its next tick.
+// Desktop "Play here" button: hang up on every tagged local viewer (the
+// Chrome side panel). active_players empties and the lease poller reclaims
+// the direct path on its next tick.
 ipcMain.handle('stream-lease:disconnect', async () => {
   const port = getSoulPorts()?.http;
   if (!port) return { ok: false, error: 'soul_not_ready' };
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/pair/disconnect`, {
+    const res = await fetch(`http://127.0.0.1:${port}/companion/disconnect`, {
       method: 'POST',
       signal: AbortSignal.timeout(5000),
     });
@@ -2080,7 +2080,7 @@ app.on('window-all-closed', () => {
 // attached soul (dev flow) and the launchd-managed UE job survived it, so
 // closing the app left the character engine burning GPU in the background
 // (observed repeatedly, fixed 2026-08-15). shutdownEverything() takes the
-// whole tree down — soul, launchd UE job, wilbur, coturn — bounded to
+// whole tree down (soul, launchd UE job, wilbur) bounded to
 // ~1.6s. before-quit rather than will-quit because the sweep is async and
 // will-quit cannot wait; the preventDefault/flag dance runs it exactly once
 // and then resumes the quit.
@@ -2129,12 +2129,12 @@ app.on('before-quit', (event) => {
 if (process.platform === 'darwin') {
   // Dev-only scriptable toggle: `kill -USR2 <electron pid>` flips the lease
   // remote/back so the whole handoff (freeze, overlay, encoder switchover,
-  // media guard, reclaim) can be exercised from a shell with no phone and no
-  // devtools. Same path as __unclawStream.lease().
+  // media guard, reclaim) can be exercised from a shell with no second
+  // viewer and no devtools. Same path as __unclawStream.lease().
   if (!app.isPackaged) {
     process.on('SIGUSR2', () => {
       const next = streamLease.current() === 'remote' ? null : 'remote';
-      console.log(`[lease] SIGUSR2 — forcing ${next ?? 'follow-soul (local)'}`);
+      console.log(`[lease] SIGUSR2: forcing ${next ?? 'follow-soul (local)'}`);
       void streamLease.force(next);
     });
   }

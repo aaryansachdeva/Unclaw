@@ -262,7 +262,7 @@ export function attach(win: BrowserWindow): boolean {
   // re-transfer the ring to the fresh page on its next frames.
   // Registered once per attach and removed in detach(): every lease reclaim
   // calls attach() again, and the old always-add version accumulated one
-  // listener per phone/Chrome connect cycle on the same webContents.
+  // listener per Chrome panel connect cycle on the same webContents.
   if (reloadHandler && reloadTarget && !reloadTarget.isDestroyed()) {
     reloadTarget.removeListener('did-finish-load', reloadHandler);
   }

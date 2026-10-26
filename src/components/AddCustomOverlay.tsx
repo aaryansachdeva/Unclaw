@@ -1,8 +1,7 @@
 // Add-custom overlay — the desktop half of "make an agent from a photo".
 //
 // Flow: create a capture session on the store Worker -> render the session as
-// a branded QR (same rounded-module + carved-logo treatment as the phone-
-// connect QR) -> the user scans it with Unclaw Scan and takes one front depth
+// a branded QR (rounded modules + carved logo) -> the user scans it with Unclaw Scan and takes one front depth
 // photo -> we poll until the phone marks the upload complete -> download the
 // preview + person matte -> the person reassembles as a mouse-reactive
 // particle field while the (future) cloud pipeline runs.
@@ -319,7 +318,7 @@ function usePrefersReducedMotion() {
   return reduced;
 }
 
-/** Same branded treatment as CompanionPanel's phone-connect QR: rounded
+/** Branded QR treatment: rounded
  *  modules, soft finder eyes, accent finder dots, logo carved into the
  *  center (EC level H keeps it scannable around the carve-out). */
 function makeQr(data: string): QRCodeStyling {
@@ -1007,8 +1006,7 @@ export function AddCustomOverlay({
 
         {mode === 'photo' && phase === 'qr' && (
           <Stage key="qr">
-            {/* Light tile so the dark modules scan reliably — same treatment
-                as the phone-connect QR. */}
+            {/* Light tile so the dark modules scan reliably. */}
             <div style={{
               borderRadius: 14,
               background: '#f4f2ef',

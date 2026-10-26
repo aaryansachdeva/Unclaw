@@ -1137,7 +1137,7 @@ export function stopSoul(): void {
 
 /**
  * Closing the window means the user is DONE: soul, the launchd-managed UE
- * job, coturn, wilbur — everything goes, including a soul that was attached
+ * job, wilbur: everything goes, including a soul that was attached
  * externally (the dev flow), which stopSoul() deliberately leaves alone.
  * Added 2026-08-15 after closing the app repeatedly left soul + a
  * "self-respawning" UE running (soul's supervisor respawns UE, so killing
@@ -1150,7 +1150,7 @@ export function stopSoul(): void {
  */
 export async function shutdownEverything(): Promise<void> {
   stopSoul(); // owned child tree + intentionalStop latch, all platforms
-  if (IS_WINDOWS) return; // launchd/coturn are darwin concepts; taskkill /T covered the tree
+  if (IS_WINDOWS) return; // launchd is a darwin concept; taskkill /T covered the tree
 
   // Every shell-out on the quit path is time-bounded. This function runs
   // inside before-quit's preventDefault window, so anything that blocks here
@@ -1207,6 +1207,9 @@ export async function shutdownEverything(): Promise<void> {
     /\bwilbur\b/,
     /Unclaw Character\.app/,
     /AudioTestProject02[^/]*\.app/,
+    // Legacy: soul no longer runs a TURN server (phone connect removed
+    // 2026-10-26). Kept so an orphaned turnserver left by an older build
+    // (it held UDP 3478, possibly UPnP-mapped) is reaped on quit.
     /coturn.*unclaw|unclaw.*coturn/i,
   ];
   const victims: number[] = [];

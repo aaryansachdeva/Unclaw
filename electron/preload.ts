@@ -805,7 +805,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('stream-lease:disconnect'),
     /** Stream lease: which surface currently owns Unreal's frames.
      *  'local' = the direct IOSurface path is drawing here.
-     *  'remote' = a phone (or later a VS Code panel) took it; our last frame
+     *  'remote' = the Chrome side panel took it; our last frame
      *  is frozen on screen deliberately and the encoder is feeding them.
      *  Mirrored into the DOM as well, because the frames-stalled watchdog in
      *  this file has to know a stall is intentional and must NOT hide the
@@ -1235,7 +1235,7 @@ if (process.platform === 'darwin' && process.env.UNCLAW_DIRECT_SURFACE === '2') 
       // the desktop released the surface so Unreal's frames could reach the
       // encoder instead. That is a deliberate stall, and the last frame is
       // exactly what we want to keep on screen (frozen + blurred, under the
-      // "Unclaw Mobile is connected" overlay). Hiding it here would replace
+      // "Playing in Chrome" overlay). Hiding it here would replace
       // that with the empty backdrop and make a working handoff look broken.
       if (document.documentElement.dataset.unclawLease === 'remote') return;
       if (videoEl && lastFrameAt && Date.now() - lastFrameAt > 2500

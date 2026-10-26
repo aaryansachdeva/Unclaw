@@ -286,7 +286,7 @@ interface ElectronAPI {
       fps: number; surfaces: number;
     }) => void) => () => void;
     /** Stream lease: which surface owns Unreal's frames right now.
-     *  'remote' means a phone (later a VS Code panel) took it and our last
+     *  'remote' means the Chrome side panel took it and our last
      *  frame is frozen on screen deliberately. */
     onLease: (cb: (s: { holder: 'local' | 'remote'; players: string[] }) => void) => () => void;
     getLease: () => Promise<{ holder: 'local' | 'remote'; players: string[] }>;

@@ -639,9 +639,9 @@ export async function fetchApiKeys(): Promise<ApiKeysProfile> {
     if (migrationChangedProfile) {
       // Write the migration back. Correcting it only in memory fixes the
       // renderer, which sends its own copy with every request, and leaves
-      // apiKeys.bin stale for everything that reads the FILE — which is how
-      // soul serves the phone. That is how a gated-off TTS engine kept
-      // speaking on mobile long after it was removed from the desktop.
+      // apiKeys.bin stale for everything that reads the FILE, which is how
+      // soul serves companion chats (the Chrome panel). A gated-off TTS
+      // engine once kept speaking there long after the desktop dropped it.
       // Fire-and-forget: a failed write just means we migrate again next boot.
       void saveApiKeys(migrated);
     }

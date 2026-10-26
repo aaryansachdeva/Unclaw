@@ -189,8 +189,8 @@ export function usePixelStreaming({
     let directLive = false;
     // Who owns Unreal's render resolution right now.
     //
-    // When a phone holds the stream lease, IT is the viewport that matters —
-    // and it already drives resolution through the very same path we do: its
+    // When the Chrome panel holds the stream lease, IT is the viewport that
+    // matters, and it already drives resolution through the very same path we do: its
     // WebRTC data channel carries `Resolution.Width/Height` to UE's input
     // handler. So the desktop's job here is simply to stop sending, or the two
     // fight and UE rebuilds its render target on every flip (the exact
@@ -217,7 +217,7 @@ export function usePixelStreaming({
       if (v !== undefined) applyDirectLive(v === '1');
       const wasRemote = leaseRemote;
       leaseRemote = document.documentElement.dataset.unclawLease === 'remote';
-      // Reclaiming: the phone left UE at ITS resolution, so our dedupe is
+      // Reclaiming: the viewer left UE at ITS resolution, so our dedupe is
       // stale by definition. Drop it so the next tick re-asserts the
       // desktop's size instead of deciding it already sent this.
       if (wasRemote && !leaseRemote) { lastSentRes.w = -1; lastSentRes.h = -1; }
@@ -233,8 +233,7 @@ export function usePixelStreaming({
       // can still be stale-false when webRtcConnected's 500ms nudge and the
       // playStream 1/2/3s nudges fire, so the desktop stomped the remote
       // viewer's resolution with its own (panel asked 832x1600, stream
-      // flipped back to 1168x1536; same mechanism as the phone losing its
-      // resolution mid-call). The DOM mirror is announced on every load and
+      // flipped back to 1168x1536). The DOM mirror is announced on every load and
       // cannot be stale here.
       if (document.documentElement.dataset.unclawLease === 'remote') return;
       const dpr = window.devicePixelRatio || 1;
@@ -527,7 +526,7 @@ export function usePixelStreaming({
     //
     //  * AUDIO is always silent here. UE's local CoreAudio output is the
     //    desktop's single audible source; the stream's audio track exists for
-    //    remote viewers (the mobile companion).
+    //    the Chrome side panel.
     //  * VIDEO follows the stream lease. While a remote viewer holds the
     //    lease the encoder is alive and this peer receives the same H.264
     //    stream, which used to keep a hidden <video> decoding and playing at

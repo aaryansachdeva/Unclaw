@@ -1,7 +1,7 @@
-// "Playing on Unclaw Mobile" — shown when another surface holds the stream.
+// "Playing in Chrome": shown when another local surface holds the stream.
 //
-// Unclaw renders to exactly ONE place at a time. When a phone (later a VS Code
-// panel) takes the lease, the desktop releases Unreal's frames to the H.264
+// Unclaw renders to exactly ONE place at a time. When the Chrome side panel
+// takes the lease, the desktop releases Unreal's frames to the H.264
 // encoder and freezes on its last picture. This covers the WHOLE app rather
 // than just the stream area: with the character gone there is nothing to talk
 // to, so leaving the input bar and widgets live would invite interaction that
@@ -17,7 +17,7 @@
 // them. That is exactly the behaviour we want.
 import { useCallback, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Smartphone, Globe, Code2 } from 'lucide-react';
+import { Globe, Code2 } from 'lucide-react';
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
@@ -37,16 +37,13 @@ export function StreamLeaseOverlay() {
   }, []);
 
   // Who took her. Local viewers self-tag on the signalling URL
-  // ("chrome:3", "vscode:7"); cloud players (the phone) carry no tag.
+  // ("chrome:3", "vscode:7"); only tagged viewers ever take the lease.
   const who = (() => {
-    const kinds = new Set(players.map((p) => {
-      const tag = p.split(':')[0];
-      return tag === 'chrome' || tag === 'vscode' ? tag : 'mobile';
-    }));
-    if (kinds.size > 1) return { title: `Playing on ${players.length} devices`, Icon: Smartphone };
-    if (kinds.has('chrome')) return { title: 'Playing in Chrome', Icon: Globe };
+    const kinds = new Set(players.map((p) => p.split(':')[0]));
+    if (kinds.size > 1) return { title: `Playing in ${players.length} places`, Icon: Globe };
     if (kinds.has('vscode')) return { title: 'Playing in VS Code', Icon: Code2 };
-    return { title: 'Playing on Unclaw Mobile', Icon: Smartphone };
+    if (kinds.has('chrome')) return { title: 'Playing in Chrome', Icon: Globe };
+    return { title: 'Playing in another viewer', Icon: Globe };
   })();
 
   const takeBack = useCallback(async () => {
@@ -109,7 +106,7 @@ export function StreamLeaseOverlay() {
                 color: 'var(--text-ghost)',
               }}
             >
-              {players.length > 1 ? `${players.length} devices` : 'Streaming'}
+              {players.length > 1 ? `${players.length} viewers` : 'Streaming'}
             </span>
           </div>
 

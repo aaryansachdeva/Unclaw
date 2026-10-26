@@ -1,10 +1,10 @@
 // Stream lease: who owns Unreal's frames right now.
 //
 // Unclaw renders to exactly ONE place at a time. On this Mac that is normally
-// the direct IOSurface path (zero-copy, no encoder). When a remote viewer
-// attaches — Unclaw Mobile today, a VS Code panel later — it takes the lease,
-// the desktop releases the surface, and Unreal's frames flow to the H.264
-// encoder instead. When the remote leaves, the desktop takes the lease back.
+// the direct IOSurface path (zero-copy, no encoder). When another local
+// viewer attaches (the Chrome side panel, over loopback WebRTC) it takes the
+// lease, the desktop releases the surface, and Unreal's frames flow to the
+// H.264 encoder instead. When it leaves, the desktop takes the lease back.
 //
 // The engine side of this already exists and needs no change. From
 // MacBackBufferProducer.cpp:
@@ -18,12 +18,12 @@
 // Releasing the direct client is therefore the whole handoff: frames fall
 // through to the encoder on the very next presented frame.
 //
-// WHY POLLING, NOT AN EVENT. soul already knows when a remote player joins
-// (cloud_signalling tracks them) and publishes the list on GET /pair/status.
-// We poll it rather than adding a push event, for the reason 1.1.9 taught the
-// hard way: a missed event leaves the system wrong forever, while a poll
-// converges on the next tick. The handoff also overlaps the phone's WebRTC
-// handshake (~1s), so a 1s poll costs nothing observable.
+// WHY POLLING, NOT AN EVENT. soul's signalling server knows when a tagged
+// viewer (`?viewer=chrome`) joins and publishes the list on GET
+// /companion/status. We poll it rather than adding a push event, for the
+// reason 1.1.9 taught the hard way: a missed event leaves the system wrong
+// forever, while a poll converges on the next tick. The handoff also overlaps
+// the viewer's WebRTC handshake (~1s), so a 1s poll costs nothing observable.
 import type { BrowserWindow } from 'electron';
 import * as directSurface from './directSurface';
 
@@ -35,7 +35,7 @@ let timer: NodeJS.Timeout | null = null;
 let holder: LeaseHolder = 'local';
 let lastPlayers: string[] = [];
 // Dev override. Lets the whole handoff be exercised on this machine with no
-// phone: forcing 'remote' releases the surface exactly as a real viewer would,
+// second viewer: forcing 'remote' releases the surface exactly as a real viewer would,
 // so you can watch the desktop freeze, the overlay appear, and Unreal's frames
 // start reaching the H.264 encoder. null = follow soul.
 let forced: LeaseHolder | null = null;
@@ -49,7 +49,7 @@ async function pollOnce(): Promise<void> {
   if (!port) return;
   let players: string[] = [];
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/pair/status`, {
+    const res = await fetch(`http://127.0.0.1:${port}/companion/status`, {
       signal: AbortSignal.timeout(2000),
     });
     if (!res.ok) return; // soul restarting; keep the current lease
@@ -95,7 +95,7 @@ async function pollOnce(): Promise<void> {
     // Detaching first meant freezeForLease() found no video, returned early,
     // and the desktop showed live motion under the overlay instead of a
     // frozen frame. Cost three failed attempts to find.
-    console.log(`[lease] remote viewer (${players.join(', ')}) — freezing, then releasing`);
+    console.log(`[lease] remote viewer (${players.join(', ')}): freezing, then releasing`);
     onChange?.(holder, players);
     // Give the freeze a beat to land before the element is torn down. The
     // snapshot itself is one drawImage; this is IPC latency, not work.
@@ -104,7 +104,7 @@ async function pollOnce(): Promise<void> {
     return;
   }
   if (want === 'local') {
-    console.log('[lease] remote viewer gone — reclaiming the direct path');
+    console.log('[lease] remote viewer gone, reclaiming the direct path');
     const win = getWindow?.();
     // No window means the app is shutting down or mid-recreate; the next tick
     // reclaims once one exists, so leaving the lease on 'local' is correct.
@@ -146,7 +146,7 @@ export function players(): string[] {
  *  did-finish-load: the preload mirrors the lease into the DOM only when a
  *  change event arrives, so a Cmd+R during a remote lease used to reset the
  *  mirror to nothing. With the mirror stale, the desktop resumed sending its
- *  resolution (fighting the phone's) and the frames-stalled watchdog treated
+ *  resolution (fighting the viewer's) and the frames-stalled watchdog treated
  *  the deliberate stall as a fault. A reload now gets the truth immediately. */
 export function announce(): void {
   onChange?.(holder, lastPlayers);

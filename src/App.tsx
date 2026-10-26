@@ -1331,7 +1331,7 @@ function AppMain() {
   const personaVoices = currentInstance?.voice
     ? { ...personaVoicesBase, pocket: currentInstance.voice, chatterbox: currentInstance.voice }
     : personaVoicesBase;
-  // Companion surfaces (the Chrome panel, the phone) chat through soul's
+  // Companion surfaces (the Chrome panel) chat through soul's
   // RPC path, which knows nothing about the renderer's character profiles:
   // without this push they spoke with the globally-saved BYOK voice and the
   // default persona no matter who was on stage (2026-08-27: Chris on stage,
@@ -5905,7 +5905,6 @@ function AppMain() {
         onResetSession={handleResetSession}
         onOpenSettings={() => setSettingsOpen(true)}
         clawsBalance={hasSession ? clawsBalance : undefined}
-        companionAuth={hasSession && authUser ? { token: authToken ?? null, userId: authUser.id } : null}
       />
 
       {/* New-account notice: this machine's previous API keys were cleared
