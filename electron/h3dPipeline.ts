@@ -20,6 +20,7 @@ import * as fs from 'node:fs';
 import { extractZip } from './setupCoordinator';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
+import { isSafeId } from './security';
 
 const SECRETS = '/Users/foton/Documents/Unclaw-Mac/modal-mh/p1/secrets';
 const HYPER3D_KEY_FILE = `${SECRETS}/hyper3d_key.txt`;
@@ -717,6 +718,8 @@ function stageForUE(
   dnaPath: string; jointsPath?: string; tablePath?: string;
   baseColorPath?: string; normalPath?: string;
 } {
+  // SECURITY (M6): localId is joined into container paths; never trust it.
+  if (!isSafeId(localId)) throw new Error('bad character id');
   const dir = path.join(ueContainerSavedDir(), 'Identity', localId);
   fs.mkdirSync(dir, { recursive: true });
 
@@ -772,6 +775,8 @@ function stageForUE(
 export async function importUnrealPackage(
   window: BrowserWindow | null, localId: string, zipPath: string,
 ): Promise<ReturnType<typeof importUnrealExport>> {
+  // SECURITY (M6): the id is joined into a path that is rm -rf'd next.
+  if (!isSafeId(localId)) return { ok: false, error: 'bad character id' };
   const dest = path.join(app.getPath('userData'), 'identities', localId, 'unpacked');
   fs.rmSync(dest, { recursive: true, force: true });
   await extractZip(window as BrowserWindow, zipPath, dest);
@@ -838,6 +843,7 @@ export function importUnrealExport(localId: string, folder: string): {
   dnaPath?: string; jointsPath?: string; tablePath?: string; baseColorPath?: string; normalPath?: string;
   groomsDir?: string; grooms?: string[]; bodyAxes?: Record<string, number>;
 } {
+  if (!isSafeId(localId)) return { ok: false, error: 'bad character id' };
   const manifestPath = path.join(folder, 'manifest.json');
   if (!fs.existsSync(manifestPath)) return { ok: false, error: 'no manifest.json in that folder' };
   let man: UnrealManifest;

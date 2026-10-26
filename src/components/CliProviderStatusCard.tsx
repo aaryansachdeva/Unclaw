@@ -92,7 +92,8 @@ interface Props {
 export function CliProviderStatusCard({
   provider, outcome, isProbing, label = 'Subscription',
 }: Props) {
-  const meta = CLI_PROVIDER_META[provider] ?? CLI_PROVIDER_META['claude-code']!;
+  const metaId = CLI_PROVIDER_META[provider] ? provider : 'claude-code';
+  const meta = CLI_PROVIDER_META[metaId]!;
 
   type Status = 'probing' | 'ready' | 'setup_token' | 'not_installed';
 
@@ -138,6 +139,9 @@ export function CliProviderStatusCard({
   })();
 
   const command = status === 'not_installed' ? meta.installCmd : meta.setupCmd;
+  // The main process runs commands by id from its own allowlist
+  // (electron/security.ts TERMINAL_COMMANDS); the text above is display only.
+  const commandId = `${metaId}:${status === 'not_installed' ? 'install' : 'setup'}`;
   const showCommand = status === 'setup_token' || status === 'not_installed';
 
   return (
@@ -211,13 +215,13 @@ export function CliProviderStatusCard({
             {detail}
           </div>
         </div>
-        {showCommand && <CommandPill command={command} />}
+        {showCommand && <CommandPill command={command} commandId={commandId} />}
       </div>
     </div>
   );
 }
 
-function CommandPill({ command }: { command: string }) {
+function CommandPill({ command, commandId }: { command: string; commandId: string }) {
   const [copied, setCopied] = useState(false);
 
   const onCopy = useCallback(() => {
@@ -228,8 +232,8 @@ function CommandPill({ command }: { command: string }) {
   }, [command]);
 
   const onOpen = useCallback(() => {
-    void window.electronAPI?.openTerminalWithCommand?.(command);
-  }, [command]);
+    void window.electronAPI?.openTerminalWithCommand?.(commandId);
+  }, [commandId]);
 
   return (
     <div style={{

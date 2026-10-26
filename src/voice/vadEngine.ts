@@ -18,23 +18,16 @@
 //   - we want the same VAD prob feeding our endpointer + the visualizer,
 //     not just callbacks at start/end of speech
 
-import * as ort from 'onnxruntime-web';
+// The plain-wasm ORT build (no WebGPU/JSEP): the VAD model runs on the wasm
+// CPU backend only. Its glue is bundled into this module, so the only file ORT
+// fetches at runtime is the .wasm binary, and that ships inside the app
+// (Vite emits it as an asset through the package's exported subpath). No CDN:
+// the renderer CSP allows scripts from 'self' only, and the mic works offline.
+import * as ort from 'onnxruntime-web/wasm';
 import { FRAME_SIZE, SAMPLE_RATE, VAD_PROB_SMOOTH_ALPHA } from './constants';
+import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 
-// ORT 1.24 loads its wasm + glue-mjs files at runtime via dynamic import.
-// Three different bundler workarounds all hit different walls:
-//   - public/   -> Vite blocks dynamic import() of public files
-//   - ?url     -> Vite served HTML fallback for the .wasm file
-//   - subpath  -> ORT's `exports` field doesn't expose ./dist/*
-// CDN sidesteps all of them. ORT loads its files directly from jsdelivr,
-// no bundler involvement. Pinned version matches `package.json`.
-//
-// First run needs internet (Electron caches afterward). When we move to
-// offline packaged builds, add `vite-plugin-static-copy` to copy the
-// node_modules/onnxruntime-web/dist/* into the build output, then change
-// this back to a local path.
-const ORT_VERSION = '1.24.3';
-ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
+ort.env.wasm.wasmPaths = { wasm: ortWasmUrl };
 // Single thread is fine for this model — it's tiny and runs every 32 ms.
 // Multi-threading needs cross-origin-isolated headers which Electron /
 // Vite dev don't ship by default, so leave it off.

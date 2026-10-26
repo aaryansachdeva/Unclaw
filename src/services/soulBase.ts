@@ -38,6 +38,103 @@ const FALLBACK_PORTS: SoulPorts = {
 let cached: SoulPorts | null = null;
 let initPromise: Promise<SoulPorts> | null = null;
 
+// ---------------------------------------------------------------------------
+// Soul auth (security audit 2026-10-26). Soul refuses every route except
+// /health without its per-launch token: header X-Unclaw-Token on HTTP, query
+// token= on WebSockets. This module is the ONE place the renderer attaches
+// it: window.fetch is wrapped (installSoulFetchAuth) so every existing
+// fetch to soul's base URL carries the header, and the WS URL getters below
+// append the query. The token comes from the main process over IPC
+// (soul:getToken) and changes whenever soul restarts.
+let token = '';
+let tokenPromise: Promise<string> | null = null;
+
+export async function refreshSoulToken(): Promise<string> {
+  if (tokenPromise) return tokenPromise;
+  const api = readWindowElectronAPI();
+  if (!api?.soul?.getToken) return token;
+  tokenPromise = (async () => {
+    try {
+      token = (await api.soul.getToken()) || '';
+    } catch {
+      /* keep the last token */
+    } finally {
+      tokenPromise = null;
+    }
+    return token;
+  })();
+  return tokenPromise;
+}
+
+/** Current soul token, '' before init. Synchronous for URL builders. */
+export function getSoulToken(): string {
+  return token;
+}
+
+/** The auth header for a soul request, loading the token first if needed.
+ *  window.fetch already attaches it to soul URLs; use this when building a
+ *  request some other way. */
+export async function soulAuthHeaders(): Promise<Record<string, string>> {
+  if (!token) await refreshSoulToken();
+  return token ? { 'X-Unclaw-Token': token } : {};
+}
+
+function withTokenQuery(url: string): string {
+  if (!token) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}token=${encodeURIComponent(token)}`;
+}
+
+function isSoulHttpUrl(raw: string): boolean {
+  if (!cached) return false;
+  try {
+    const u = new URL(raw, window.location.href);
+    return u.protocol === 'http:'
+      && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')
+      && Number(u.port) === cached.http;
+  } catch {
+    return false;
+  }
+}
+
+let fetchWrapped = false;
+/** Wrap window.fetch once so requests to soul get the token header. A 401
+ *  (soul restarted with a new token) refreshes the token and retries once. */
+function installSoulFetchAuth(): void {
+  if (fetchWrapped || typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+  fetchWrapped = true;
+  const orig = window.fetch.bind(window);
+  const send = (input: RequestInfo | URL, init: RequestInit | undefined): Promise<Response> => {
+    const headers = new Headers(init?.headers
+      ?? (input instanceof Request ? input.headers : undefined));
+    if (token) headers.set('X-Unclaw-Token', token);
+    return orig(input, { ...init, headers });
+  };
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input
+      : input instanceof URL ? input.toString() : input.url;
+    // A loopback request made before the port cache hydrated: hydrate first
+    // so it can be recognised (and authenticated) as a soul call.
+    if (!cached && /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url)) {
+      await initSoulBase();
+    }
+    if (!isSoulHttpUrl(url)) return orig(input, init);
+    if (!token) await refreshSoulToken();
+    const res = await send(input, init);
+    // Only retry when the body can be replayed (strings, FormData, Blobs,
+    // no body). A stream body has been consumed.
+    const replayable = !init?.body || typeof init.body === 'string'
+      || init.body instanceof FormData || init.body instanceof Blob
+      || init.body instanceof URLSearchParams || init.body instanceof ArrayBuffer;
+    if (res.status === 401 && replayable && !(input instanceof Request)) {
+      const before = token;
+      await refreshSoulToken();
+      if (token && token !== before) return send(input, init);
+    }
+    return res;
+  }) as typeof window.fetch;
+}
+
 function readWindowElectronAPI(): typeof window.electronAPI | null {
   if (typeof window === 'undefined') return null;
   return window.electronAPI ?? null;
@@ -52,6 +149,7 @@ export async function initSoulBase(): Promise<SoulPorts> {
   if (cached) return cached;
   if (initPromise) return initPromise;
   const api = readWindowElectronAPI();
+  installSoulFetchAuth();
   if (!api?.soul?.getPorts) {
     // No Electron bridge, fall through to legacy. Caller is
     // probably running outside the desktop app (a unit test or a
@@ -61,7 +159,7 @@ export async function initSoulBase(): Promise<SoulPorts> {
   }
   initPromise = (async () => {
     try {
-      const ports = await api.soul.getPorts();
+      const [ports] = await Promise.all([api.soul.getPorts(), refreshSoulToken()]);
       cached = ports ?? FALLBACK_PORTS;
     } catch {
       cached = FALLBACK_PORTS;
@@ -83,7 +181,9 @@ export function subscribeSoulPorts(
   if (!api?.soul?.onPorts) return () => undefined;
   return api.soul.onPorts((p) => {
     cached = p;
-    cb(p);
+    // New soul process = new token. Refresh before telling consumers, so
+    // the URLs they rebuild carry the right one.
+    void refreshSoulToken().finally(() => cb(p));
   });
 }
 
@@ -102,7 +202,7 @@ export function getSoulBaseUrl(): string {
  *  as the WebRTC peer). Same lazy semantics as getSoulBaseUrl. */
 export function getSignallingPlayerUrl(): string {
   const p = cached ?? FALLBACK_PORTS;
-  return `ws://127.0.0.1:${p.signallingPlayer}`;
+  return withTokenQuery(`ws://127.0.0.1:${p.signallingPlayer}/`);
 }
 
 /** WebSocket URL for one of soul's HTTP-port WS endpoints (e.g.
@@ -110,7 +210,15 @@ export function getSignallingPlayerUrl(): string {
 export function getSoulWsUrl(path: string): string {
   const p = cached ?? FALLBACK_PORTS;
   const clean = path.startsWith('/') ? path : `/${path}`;
-  return `ws://127.0.0.1:${p.http}${clean}`;
+  return withTokenQuery(`ws://127.0.0.1:${p.http}${clean}`);
+}
+
+/** Soul's own portal page in the user's browser. The token rides in the
+ *  fragment (never sent to a server, never logged); the page moves it to
+ *  sessionStorage and strips it from the address bar. */
+export function getSoulPortalUrl(): string {
+  const base = `${getSoulBaseUrl()}/`;
+  return token ? `${base}#token=${encodeURIComponent(token)}` : base;
 }
 
 
@@ -126,3 +234,7 @@ export function fetchWithTimeout(
   const signal = init.signal ?? AbortSignal.timeout(ms);
   return fetch(input, { ...init, signal });
 }
+
+// Wrap fetch as soon as this module loads, so no soul request can slip out
+// before initSoulBase() runs.
+installSoulFetchAuth();

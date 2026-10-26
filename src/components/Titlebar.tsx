@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { Pin, PinOff, LogOut, Settings, Trash2, LogIn, UserCircle2, RotateCcw, SlidersHorizontal } from 'lucide-react';
-import { getSoulBaseUrl } from '../services/soulBase';
+import { getSoulPortalUrl } from '../services/soulBase';
 import { ClawsIcon } from './ClawsBalance';
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -690,7 +690,7 @@ export function Titlebar({
                       role="menuitem"
                       onClick={() => {
                         setProfileOpen(false);
-                        const url = `${getSoulBaseUrl()}/`;
+                        const url = getSoulPortalUrl(); // carries the soul token in the #fragment
                         // Open in the user's default browser via Electron's
                         // shell.openExternal. The auth:open-external IPC
                         // handler accepts any http(s) URL — name's a misnomer

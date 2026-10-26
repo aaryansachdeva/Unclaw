@@ -19,6 +19,7 @@ import fs from 'fs';
 import { spawnSync } from 'child_process';
 import { LOGO_BASE64 } from './oauthLogo';
 import { startSoul, stopSoul, restartSoul, shutdownEverything, getSoulSnapshot, getSoulPorts, writeSoulKeysBridge, clearSoulKeysBridge } from './soulSupervisor';
+import { getSoulToken } from './soulAuth';
 import { getSetupSnapshot, runSetup, downloadAndExtractCharacterPak, characterPaksStageDir, downloadCharacterVoices, characterVoicesPresent, installedPakVersions, quarantineStalePaks } from './setupCoordinator';
 import { MANIFEST, characterPakForPlatform } from './setupManifest';
 import { runUpdateCheck, getUpdateSnapshot } from './updateCoordinator';
@@ -28,6 +29,18 @@ import { packageForListing, voiceClipPath, uploadListingFile, downloadListing } 
 import { getAppShellState, quitAndInstallAppUpdate } from './appShellUpdater';
 import * as directSurface from './directSurface';
 import * as streamLease from './streamLease';
+
+// ---- SECURITY (electron hardening): IPC sender guard -------------------
+// Installed before ANY ipcMain.handle/on below, so every channel (including
+// ones added later in this file) refuses senders that are not the main frame
+// of our own window showing our own page. Policy lives in ./security.ts.
+import {
+  installIpcSenderGuard, registerTrustedWindow, hardenWebContents, installPermissionPolicy,
+  openExternalSafely, openTerminalWithCommandId, isSafeId,
+  approveImportPath, consumeApprovedImport, isImportCandidate,
+} from './security';
+installIpcSenderGuard();
+// ---- end SECURITY -------------------------------------------------------
 
 // Cap Chromium's GPU memory budget. By default Chromium scales its tile /
 // cache / staging budget to system RAM (generous on a 64GB machine); measured
@@ -86,6 +99,7 @@ const SCREENSHOT_SHORTCUT = 'Control+Shift+G';
 // Drag-release auto-commits, there's no confirm/tick step. Esc cancels.
 const OVERLAY_HTML = `<!DOCTYPE html>
 <html><head><meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
 <style>
   html, body {
     margin: 0; padding: 0;
@@ -310,8 +324,11 @@ function createOverlayWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
+      devTools: !app.isPackaged,
     },
   });
+  // SECURITY: the overlay may only use the screenshot:* channels.
+  registerTrustedWindow(overlayWindow, 'overlay');
 
   overlayReady = new Promise((resolve) => {
     const onReady = (event: IpcMainEvent) => {
@@ -534,8 +551,12 @@ function createWindow() {
       // isolation stays on and nodeIntegration stays off, so page code still
       // has no Node access; only our own preload gains it.
       sandbox: !(directSurface.isEnabled() && directSurface.mode() === '2'),
+      // SECURITY: no devtools in packaged builds.
+      devTools: !app.isPackaged,
     },
   });
+  // SECURITY: privileged IPC and media permissions belong to this window only.
+  registerTrustedWindow(mainWindow, 'main');
 
   // Always-on-top is user-opt-in via the titlebar pin (window:toggle-pin
   // below); nothing to set here. When pinned, the level used is 'floating'
@@ -556,12 +577,11 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
 
-  // Devtools shortcut for packaged builds. Cmd+Alt+Shift+I on macOS opens
-  // detached devtools so we can inspect WebRTC peer state, console errors,
-  // and the React tree on user machines without rebuilding the whole DMG
-  // each time something goes wrong in the field. Packaged builds normally
-  // don't surface devtools at all, this shortcut adds the escape hatch.
-  mainWindow.webContents.on('before-input-event', (_event, input) => {
+  // Devtools shortcut, dev builds only. Cmd+Alt+Shift+I opens detached
+  // devtools to inspect WebRTC peer state, console errors and the React tree.
+  // SECURITY: packaged builds have no devtools at all (devTools: false
+  // above); a field build that needs inspecting is a dev build.
+  if (!app.isPackaged) mainWindow.webContents.on('before-input-event', (_event, input) => {
     const isToggle =
       (input.meta || input.control) &&
       input.alt &&
@@ -614,12 +634,12 @@ function createWindow() {
   // Electron 41 deprecates the positional (level, message) arguments in
   // favour of the event object; both are read so the handler survives the
   // removal of the old form on the next major.
-  mainWindow.webContents.on('console-message', (event, legacyLevel?: number, legacyMessage?: string) => {
+  // Electron 45: event-object form only (declaring the positional
+  // arguments is what triggers the deprecation warning).
+  mainWindow.webContents.on('console-message', (event) => {
     const e = event as unknown as { level?: 'info' | 'warning' | 'error' | 'debug'; message?: string };
-    const message = e.message ?? legacyMessage ?? '';
-    const warn = e.level != null
-      ? (e.level === 'warning' || e.level === 'error')
-      : (legacyLevel ?? 0) >= 2;
+    const message = e.message ?? '';
+    const warn = e.level === 'warning' || e.level === 'error';
     if (message.includes('[direct-canvas]') || message.includes('[ps]')
         || message.includes('[rtc-gpu]') || message.includes('[reminders]') || warn) {
       console.log(`[renderer${warn ? ':warn' : ''}] ${message}`);
@@ -865,36 +885,10 @@ ipcMain.handle('mic:open-settings', async () => {
   }
 });
 
-ipcMain.handle('terminal:open-with-command', async (_event, command: string) => {
-  if (typeof command !== 'string' || !command.trim()) {
-    return { ok: false, error: 'no command provided' };
-  }
-  const { exec } = await import('node:child_process');
-  if (process.platform === 'win32') {
-    // Windows: open a fresh cmd window with the command pre-filled (/k keeps
-    // it open after the command runs so the user sees the setup-token output).
-    const safeWin = command.replace(/"/g, '""');
-    return new Promise<{ ok: boolean; error?: string }>((resolve) => {
-      exec(`start "Unclaw" cmd /k "${safeWin}"`, (err) => {
-        if (err) resolve({ ok: false, error: err.message });
-        else resolve({ ok: true });
-      });
-    });
-  }
-  // macOS: osascript injects the command into a fresh Terminal tab rather
-  // than `open -a Terminal` so we don't clobber an existing session.
-  const safe = command.replace(/"/g, '\\"');
-  return new Promise<{ ok: boolean; error?: string }>((resolve) => {
-    exec(
-      `osascript -e 'tell application "Terminal" to do script "${safe}"' ` +
-        `-e 'tell application "Terminal" to activate'`,
-      (err) => {
-        if (err) resolve({ ok: false, error: err.message });
-        else resolve({ ok: true });
-      },
-    );
-  });
-});
+// SECURITY (M5): the renderer sends a command ID, never command text. The
+// allowlist and the execFile (no shell) launch live in security.ts.
+ipcMain.handle('terminal:open-with-command', async (_event, commandId: unknown) =>
+  openTerminalWithCommandId(commandId));
 
 // Reminder notifications (renderer hooks/useReminderAlerts). Sent from here
 // rather than the renderer's web Notification: the session permission
@@ -962,6 +956,8 @@ ipcMain.on('window:focus', () => {
 // because the IPC events had already fired into the void.
 ipcMain.handle('soul:get-status', () => getSoulSnapshot());
 ipcMain.handle('soul:get-ports', () => getSoulPorts());
+// Soul auth token for the renderer's soul fetches + WS URLs (electron/soulAuth.ts).
+ipcMain.handle('soul:getToken', () => getSoulToken());
 // User-initiated retry from the boot-failure screen. Tears down any
 // half-started soul and runs a fresh boot episode (clears the failure
 // latch + respawn budget). Returns once the new startSoul kicks off.
@@ -1369,13 +1365,9 @@ ipcMain.handle('auth:cancel-oauth-loopback', () => {
 
 // Open a URL in the user's default browser. Used by the renderer to
 // kick off the OAuth dance for Google / Discord.
-ipcMain.handle('auth:open-external', async (_event, url: string) => {
-  if (typeof url !== 'string') return false;
-  // Guard: only allow http(s) outbound.
-  if (!/^https?:\/\//i.test(url)) return false;
-  await shell.openExternal(url);
-  return true;
-});
+// SECURITY: https anywhere, plain http only to loopback (soul's dashboard).
+ipcMain.handle('auth:open-external', async (_event, url: unknown) =>
+  openExternalSafely(url, { allowLoopbackHttp: true, allowMailto: true }));
 
 // Make sure the loopback server is closed if the app quits mid-flow.
 app.on('will-quit', () => {
@@ -1573,9 +1565,50 @@ ipcMain.on('screenshot:trigger', () => {
 const DEEP_LINK_PROTOCOL = 'unclaw';
 let pendingDeepLink: string | null = null;
 
+// ---- SECURITY (M7): deep links that act need the user's yes ---------------
+// Routes, audited 2026-10-26:
+//   unclaw://store/purchased, /checkout  refresh entitlements (read only)
+//   unclaw://passthrough[?off]            toggles passthrough mode (UI state
+//                                         only; machine-sent by the speak shim,
+//                                         so it must stay prompt-free)
+//   unclaw://import?path=<.unclawchar>    imports a file from disk: asks first,
+//                                         naming the file, and only a confirmed
+//                                         path is accepted by identity:import-unreal
+async function confirmImportLink(url: string): Promise<boolean> {
+  let p: string | null = null;
+  try { p = new URL(url).searchParams.get('path'); } catch { p = null; }
+  if (!p || p.includes('\0') || !path.isAbsolute(p) || !/\.unclawchar$/i.test(p) || !isImportCandidate(p)) {
+    console.warn('[deep-link] import link without a readable .unclawchar path');
+    return false;
+  }
+  await app.whenReady();
+  const opts: Electron.MessageBoxOptions = {
+    type: 'question',
+    buttons: ['Import', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    message: `Import "${path.basename(p)}"?`,
+    detail: `A link asked Unclaw to import this character file:\n\n${p}\n\nImport it only if you just sent it from Unreal.`,
+  };
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  const res = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+  if (res.response !== 0) return false;
+  approveImportPath(p);
+  return true;
+}
+
 function handleDeepLink(url: string | undefined | null) {
-  if (!url || typeof url !== 'string') return;
+  if (!url || typeof url !== 'string' || url.length > 4096) return;
   if (!url.startsWith(`${DEEP_LINK_PROTOCOL}://`)) return;
+  if (/^unclaw:\/\/import\b/i.test(url)) {
+    void confirmImportLink(url).then((ok) => { if (ok) deliverDeepLink(url); });
+    return;
+  }
+  deliverDeepLink(url);
+}
+// ---- end SECURITY ---------------------------------------------------------
+
+function deliverDeepLink(url: string) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('deep-link', url);
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -1697,15 +1730,27 @@ ipcMain.handle('market:capture-thumb', async () => {
 ipcMain.handle('market:upload', (_event, args: {
   storeUrl: string; token: string; listingId: string; name: 'character.unclawchar' | 'voice.wav'; filePath: string;
 }) => uploadListingFile(args));
-ipcMain.handle('market:download', (_event, args: {
+ipcMain.handle('market:download', async (_event, args: {
   storeUrl: string; token: string; listingId: string; withVoice: boolean;
-}) => downloadListing(args));
+}) => {
+  const res = await downloadListing(args);
+  // SECURITY (M6): the package we just fetched is the one file the renderer
+  // may now hand back to identity:import-unreal.
+  if (res.ok) approveImportPath(res.packagePath);
+  return res;
+});
 
 ipcMain.handle('identity:import-unreal', async (_event, args: { localId: string; path?: string }) => {
-  if (!args?.localId) return { ok: false, error: 'invalid_args' };
+  if (!isSafeId(args?.localId)) return { ok: false, error: 'invalid_args' };
   // A file dropped on the import screen arrives as a path; without one, ask.
-  let picked = typeof args.path === 'string' ? args.path : '';
-  if (picked) {
+  // SECURITY (M6): a renderer-supplied path is honoured only if the user
+  // really chose it: dropped (registered by the preload), confirmed in the
+  // import link prompt, or just downloaded from the marketplace.
+  let picked = '';
+  if (typeof args.path === 'string' && args.path) {
+    const approved = consumeApprovedImport(args.path);
+    if (!approved) return { ok: false, error: 'Drop the character file here again, or choose it with the button.' };
+    picked = approved;
     if (!fs.existsSync(picked)) return { ok: false, error: 'That file is no longer there.' };
     const isDir = fs.statSync(picked).isDirectory();
     if (!isDir && !/\.(unclawchar|zip)$/i.test(picked)) {
@@ -1730,13 +1775,21 @@ ipcMain.handle('identity:import-unreal', async (_event, args: { localId: string;
   }
 });
 
+// SECURITY (M6): the preload reports the real path of a File the user dropped
+// (webUtils.getPathForFile only resolves genuine drops and picks, never a
+// path a page made up), which approves that one path for the import above.
+ipcMain.on('identity:register-drop', (_event, p: unknown) => {
+  if (typeof p !== 'string' || !p || p.includes('\0') || !path.isAbsolute(p)) return;
+  if (isImportCandidate(p)) approveImportPath(p);
+});
+
 ipcMain.handle(
   'identity:run-h3d',
   async (_event, args: {
     localId: string; photoBytes: Uint8Array; ext: 'jpg' | 'png';
     catalogs?: { hairs: { index: number; name: string }[]; brows: { index: number; name: string }[]; lashes: { index: number; name: string }[] };
   }) => {
-    if (!args?.localId || !args?.photoBytes?.length || !['jpg', 'png'].includes(args?.ext)) {
+    if (!isSafeId(args?.localId) || !args?.photoBytes?.length || !['jpg', 'png'].includes(args?.ext)) {
       return { ok: false, error: 'invalid_args' };
     }
     const workDir = path.join(app.getPath('userData'), 'identities', args.localId);
@@ -1755,7 +1808,7 @@ ipcMain.handle(
 ipcMain.handle(
   'identity:regen-basecolor',
   async (_event, args: { localId: string }) => {
-    if (!args?.localId) return { ok: false, error: 'invalid_args' };
+    if (!isSafeId(args?.localId)) return { ok: false, error: 'invalid_args' };
     const workDir = path.join(app.getPath('userData'), 'identities', args.localId);
     return regenerateBasecolor(mainWindow, args.localId, workDir);
   },
@@ -1765,7 +1818,7 @@ ipcMain.handle(
 ipcMain.handle(
   'identity:list-basecolors',
   async (_event, args: { localId: string }) => {
-    if (!args?.localId) return { ok: false, skins: [] };
+    if (!isSafeId(args?.localId)) return { ok: false, skins: [] };
     const workDir = path.join(app.getPath('userData'), 'identities', args.localId);
     return { ok: true, skins: listBasecolors(args.localId, workDir) };
   },
@@ -1779,7 +1832,7 @@ ipcMain.handle(
 ipcMain.handle(
   'character-store:download-pak',
   async (_event, args: { characterId: string; url: string }) => {
-    if (!mainWindow || !args?.characterId || !args?.url) {
+    if (!mainWindow || !isSafeId(args?.characterId) || !args?.url) {
       return { ok: false, error: 'invalid_args' };
     }
     const meta = MANIFEST.characterPaks?.[args.characterId];
@@ -1815,7 +1868,7 @@ ipcMain.handle(
 // renderer skip a gated /voice fetch when nothing is missing (the common warm
 // case for an already-owned character).
 ipcMain.handle('character-store:has-voices', async (_event, args: { characterId: string }) => {
-  if (!args?.characterId) return { ok: false, error: 'invalid_args' };
+  if (!isSafeId(args?.characterId)) return { ok: false, error: 'invalid_args' };
   try {
     const present = characterVoicesPresent(args.characterId);
     // `complete` must count EVERY engine we ship, or adding one strands every
@@ -1839,7 +1892,7 @@ ipcMain.handle('character-store:has-voices', async (_event, args: { characterId:
 ipcMain.handle(
   'character-store:download-voices',
   async (_event, args: { characterId: string; files: { kind: 'supertonic' | 'kokoro'; filename: string; url: string }[] }) => {
-    if (!args?.characterId || !Array.isArray(args?.files)) {
+    if (!isSafeId(args?.characterId) || !Array.isArray(args?.files)) {
       return { ok: false, error: 'invalid_args' };
     }
     try {
@@ -1888,6 +1941,13 @@ ipcMain.handle('character-store:list-installed', async () => {
   return { ids: Array.from(ids), stale };
 });
 
+// ---- SECURITY (H5): every webContents --------------------------------------
+// No in-app popups (https/mailto links go to the default browser), no
+// navigating away from the app's own page, no webviews. Registered at module
+// load so it covers the first window too.
+app.on('web-contents-created', (_event, contents) => { hardenWebContents(contents); });
+// ---- end SECURITY -----------------------------------------------------------
+
 // Process-level safety nets (2026-09-15). Without these a renderer OOM left
 // a blank always-on-top window with soul + UE still running, and a main
 // process exception was fatal with no log line.
@@ -1923,27 +1983,15 @@ app.whenReady().then(() => {
     app.dock.show().catch(() => { /* show() can reject on some macOS versions, non-fatal */ });
   }
 
-  // `geolocation` lets the Weather widget call navigator.geolocation
-  // to pass real coords to soul instead of letting Gemini guess (which
-  // defaulted to New York for every user). Chromium's geolocation
-  // backend resolves via Wi-Fi networks → Google location service; no
-  // user-facing API key needed in Electron.
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
-    const allowed = ['media', 'audioCapture', 'mediaKeySystem', 'geolocation'];
-    cb(allowed.includes(permission));
-  });
-  session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
-    return ['media', 'audioCapture', 'mediaKeySystem', 'geolocation']
-      .includes(permission);
-  });
-  // Device permissions (WebHID / WebSerial / WebUSB): nothing in the app
-  // uses these; deny all. NOTE: audio does NOT flow through this handler —
-  // deviceType is only ever 'hid' | 'serial' | 'usb', and microphone access
-  // is granted above via setPermissionRequestHandler ('media' /
-  // 'audioCapture'). An earlier version checked for 'audioInput' here, a
-  // branch the types prove can never fire (caught by the 2026-08-16 tsc
-  // pass); behavior is unchanged by removing it.
-  session.defaultSession.setDevicePermissionHandler(() => false);
+  // ---- SECURITY (H5): permissions ---------------------------------------
+  // Media (mic for voice, camera for video call), geolocation (the Weather
+  // widget passes real coords to soul instead of letting the model guess),
+  // notifications and clipboard writes are granted ONLY to the main window's
+  // own page; every other webContents, origin, subframe and permission is
+  // denied, and so are WebHID/Serial/USB and getDisplayMedia. See
+  // installPermissionPolicy in security.ts.
+  installPermissionPolicy(session.defaultSession);
+  // ---- end SECURITY -----------------------------------------------------
 
   // The overlay window is created on the first shortcut press, not here:
   // warmed at boot it held a whole renderer process (~75 MB, never

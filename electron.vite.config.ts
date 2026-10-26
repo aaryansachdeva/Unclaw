@@ -1,4 +1,5 @@
 import { defineConfig } from 'electron-vite';
+import type { Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
@@ -7,6 +8,53 @@ import { readFileSync } from 'fs';
 const pkg = JSON.parse(
   readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'),
 ) as { version: string };
+
+// Content Security Policy for the renderer (SECURITY, audit Low "no CSP").
+// Injected as a <meta> so it applies to the file:// page in packaged builds,
+// where response headers do not exist. What it has to allow:
+//   scripts   our bundle only; 'wasm-unsafe-eval' compiles the ORT (VAD) and
+//             MediaPipe wasm. No remote script, no eval.
+//   styles    React and Framer Motion write style attributes, hence inline.
+//   fonts     Plus Jakarta Sans is bundled (@fontsource); small files inline
+//             as data:.
+//   connect   soul (HTTP + WS) on loopback ports, the store and auth Workers.
+//   img       news thumbnails and avatars come from arbitrary https hosts;
+//             soul serves images on loopback; blob:/data: for previews.
+//   media     voice playback from blob:/data:, soul audio on loopback; the
+//             stream itself is a MediaStream, which CSP does not govern.
+// Dev adds what Vite needs (the React refresh preamble is an inline script,
+// HMR is a websocket to the dev server).
+function rendererCsp(dev: boolean): string {
+  const loopback = 'http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*';
+  const directives: Record<string, string> = {
+    'default-src': "'self'",
+    'script-src': `'self' 'wasm-unsafe-eval'${dev ? " 'unsafe-inline'" : ''}`,
+    'style-src': "'self' 'unsafe-inline'",
+    'font-src': "'self' data:",
+    'img-src': "'self' data: blob: https: http://127.0.0.1:* http://localhost:*",
+    'media-src': "'self' data: blob: mediastream: http://127.0.0.1:* http://localhost:*",
+    'connect-src': `'self' ${loopback} https://store.unclaw.io https://api.unclaw.io data: blob:`,
+    'worker-src': "'self' blob:",
+    'frame-src': "'none'",
+    'object-src': "'none'",
+    'base-uri': "'self'",
+    'form-action': "'none'",
+  };
+  return Object.entries(directives).map(([k, v]) => `${k} ${v}`).join('; ');
+}
+
+function cspPlugin(): Plugin {
+  return {
+    name: 'unclaw-csp',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html, ctx) {
+        const meta = `<meta http-equiv="Content-Security-Policy" content="${rendererCsp(!!ctx.server)}" />`;
+        return html.replace('<!-- CSP -->', meta);
+      },
+    },
+  };
+}
 
 export default defineConfig({
   main: {
@@ -38,7 +86,7 @@ export default defineConfig({
         input: path.resolve(__dirname, 'src/index.html'),
       },
     },
-    plugins: [react(), tailwindcss()],
+    plugins: [cspPlugin(), react(), tailwindcss()],
     define: {
       'import.meta.env.VITE_APP_VERSION': JSON.stringify(pkg.version),
     },

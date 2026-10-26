@@ -408,11 +408,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => { ipcRenderer.removeListener('notify:click', handler); };
   },
 
-  /** Open Terminal.app and run a command. Used by SettingsPanel's
-   *  Claude Code subscription card to launch `claude setup-token`
-   *  for the user. macOS only, falls back gracefully elsewhere. */
-  openTerminalWithCommand: (command: string): Promise<{ ok: boolean; error?: string }> =>
-    ipcRenderer.invoke('terminal:open-with-command', command),
+  /** Open Terminal.app and run one of the main process's allowlisted
+   *  commands, by id (e.g. 'claude-code:setup'). Used by the CLI provider
+   *  cards. SECURITY (M5): command text never crosses IPC. */
+  openTerminalWithCommand: (commandId: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('terminal:open-with-command', commandId),
 
   /** Microphone permission (macOS). `requestMic` proactively triggers the OS
    *  prompt (or resolves false if already denied) BEFORE getUserMedia so voice
@@ -554,6 +554,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
      *  the snapshot's ports field over hardcoded 8765/8080/8888. */
     getPorts: (): Promise<SoulPortsPayload | null> =>
       ipcRenderer.invoke('soul:get-ports'),
+    /** The token soul requires on every request (X-Unclaw-Token header) and
+     *  WebSocket (token= query). Fresh per soul launch; refetch after
+     *  'soul:ports' fires. Used only by src/services/soulBase.ts. */
+    getToken: (): Promise<string> => ipcRenderer.invoke('soul:getToken'),
     onLog: (
       cb: (data: { stream: 'stdout' | 'stderr' | 'meta'; line: string }) => void,
     ): (() => void) => {
@@ -756,7 +760,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }> => ipcRenderer.invoke('identity:import-unreal', args),
     /** Real filesystem path of a File from a drop (File.path is gone in Electron 32+). */
     pathForFile: (file: File): string => {
-      try { return webUtils.getPathForFile(file); } catch { return ''; }
+      let p = '';
+      try { p = webUtils.getPathForFile(file); } catch { p = ''; }
+      // SECURITY (M6): only a path that came from a real dropped or picked
+      // File is approved for identity:import-unreal; a page cannot invent one.
+      if (p) ipcRenderer.send('identity:register-drop', p);
+      return p;
     },
     /** Re-roll ONLY the skin texture for a character that already exists.
      *  Seconds, one image call, no Rodin credit and no headless UE boot. */

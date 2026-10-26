@@ -20,10 +20,10 @@ interface ElectronAPI {
   focusWindow: () => void;
   showNotification: (opts: { title: string; body?: string; tag?: string }) => void;
   onNotificationClick: (cb: (tag: string) => void) => () => void;
-  /** Open Terminal.app with a pre-filled command (macOS only). Used by
-   *  SettingsPanel's Claude Code subscription card to fire
-   *  `claude setup-token` in a fresh tab. */
-  openTerminalWithCommand: (command: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Open Terminal.app running one allowlisted command, by id such as
+   *  'claude-code:setup' (macOS only). The text lives in the main process
+   *  (electron/security.ts TERMINAL_COMMANDS). */
+  openTerminalWithCommand: (commandId: string) => Promise<{ ok: boolean; error?: string }>;
   /** Microphone permission (macOS). `request` triggers the OS prompt (or
    *  resolves false if already denied); `getStatus` reads current access;
    *  `openSettings` jumps to Privacy > Microphone. */
@@ -123,6 +123,8 @@ interface ElectronAPI {
      *  Renderer-side URL builders (services/soulBase.ts) call this
      *  during init so they don't construct stale URLs. */
     getPorts: () => Promise<SoulPorts | null>;
+    /** Soul auth token (fresh per soul launch). services/soulBase.ts only. */
+    getToken: () => Promise<string>;
     /** Subscribe to soul stdout/stderr/meta lines. Returns unsubscribe. */
     onLog: (
       cb: (data: { stream: 'stdout' | 'stderr' | 'meta'; line: string }) => void,

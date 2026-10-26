@@ -3,27 +3,26 @@
 <plist version="1.0">
 <dict>
   <!-- Electron / V8 JIT under hardened runtime. Without allow-jit the
-       V8 isolate fails to map RWX pages on first JIT compile. -->
+       V8 isolate fails to map its MAP_JIT pages on first JIT compile.
+       This is the only code-signing exception Electron needs. -->
   <key>com.apple.security.cs.allow-jit</key>
   <true/>
 
-  <!-- V8 occasionally falls out of JIT into ad-hoc executable allocations
-       (regex compiler, deopts). Hardened runtime kills those by default. -->
-  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
-  <true/>
-
-  <!-- We dynamically load the user's downloaded Python interpreter
-       (python-build-standalone) and its bundled .dylibs at runtime.
-       Those are signed by Astral, not us — strict library validation
-       would refuse them. -->
-  <key>com.apple.security.cs.disable-library-validation</key>
-  <true/>
-
-  <!-- Python relies on PYTHONPATH / PYTHONHOME / DYLD_* env vars to find
-       its own stdlib + site-packages. Hardened runtime strips DYLD_* from
-       child processes by default. -->
-  <key>com.apple.security.cs.allow-dyld-environment-variables</key>
-  <true/>
+  <!-- Removed 2026-10-26 (security audit H6):
+       * cs.allow-unsigned-executable-memory: V8 uses MAP_JIT, covered by
+         allow-jit above; nothing maps plain RWX memory.
+       * cs.disable-library-validation: only needed when THIS process loads
+         code signed by another team. It does not: every framework, helper
+         and surface_layer.node in the bundle is signed with our identity.
+         Python (python-build-standalone via uv) runs as a separate child
+         process with its own signature, and the Unreal app is a separate
+         bundle launched through launchd, so neither is affected.
+       * cs.allow-dyld-environment-variables: only lets DYLD_* variables
+         reach THIS process. Child processes (python, uv) receive their
+         environment unchanged, and nothing sets DYLD_* anyway; PYTHONPATH
+         and PYTHONHOME are not DYLD variables.
+       Keeping either of the last two would let an attacker inject a dylib
+       into Unclaw and inherit its microphone, camera and keychain access. -->
 
   <!-- Microphone for voice chat. NSMicrophoneUsageDescription is
        provided via the Info.plist extendInfo block. -->

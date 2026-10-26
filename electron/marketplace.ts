@@ -26,6 +26,20 @@ function allowedStore(url: string): boolean {
 const identityDir = (localId: string) => path.join(app.getPath('userData'), 'identities', localId);
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
+/** SECURITY (M6): the only files market:upload may send are the ones this
+ *  module itself resolved in market:prepare (the character package and the
+ *  voice clip), keyed by the store file name they go up as. A renderer path
+ *  that was not prepared here is refused, so a compromised page cannot
+ *  upload an arbitrary file from disk. */
+const prepared = new Map<string, 'character.unclawchar' | 'voice.wav'>();
+function remember(p: string, name: 'character.unclawchar' | 'voice.wav'): void {
+  prepared.set(path.resolve(p), name);
+  if (prepared.size > 32) {
+    const first = prepared.keys().next().value;
+    if (first) prepared.delete(first);
+  }
+}
+
 /** The package a shared character is built from. A .unclawchar import keeps
  *  its original file (see importUnrealPackage); an older import, or one made
  *  from a folder, is zipped from what was unpacked. */
@@ -33,7 +47,10 @@ export function packageForListing(localId: string): { ok: true; path: string; by
   if (!SAFE_ID.test(localId)) return { ok: false, error: 'bad character id' };
   const dir = identityDir(localId);
   const kept = path.join(dir, 'package.unclawchar');
-  if (fs.existsSync(kept)) return { ok: true, path: kept, bytes: fs.statSync(kept).size };
+  if (fs.existsSync(kept)) {
+    remember(kept, 'character.unclawchar');
+    return { ok: true, path: kept, bytes: fs.statSync(kept).size };
+  }
 
   const unpacked = path.join(dir, 'unpacked');
   let root = unpacked;
@@ -49,6 +66,7 @@ export function packageForListing(localId: string): { ok: true; path: string; by
   if (r.status !== 0 || !fs.existsSync(kept)) {
     return { ok: false, error: `could not package the character (${(r.stderr?.toString() || 'tar failed').trim().slice(0, 120)})` };
   }
+  remember(kept, 'character.unclawchar');
   return { ok: true, path: kept, bytes: fs.statSync(kept).size };
 }
 
@@ -56,7 +74,9 @@ export function packageForListing(localId: string): { ok: true; path: string; by
 export function voiceClipPath(slug: string): string | null {
   if (!SAFE_ID.test(slug)) return null;
   const p = path.join(getSoulDataDir(), 'pocket', 'refs', `${slug}.wav`);
-  return fs.existsSync(p) ? p : null;
+  if (!fs.existsSync(p)) return null;
+  remember(p, 'voice.wav');
+  return p;
 }
 
 /** Stream one listing file from disk to the store. */
@@ -66,6 +86,9 @@ export async function uploadListingFile(args: {
   if (!allowedStore(args.storeUrl)) return { ok: false, error: 'store address not allowed' };
   if (!SAFE_ID.test(args.listingId)) return { ok: false, error: 'bad listing id' };
   if (!['character.unclawchar', 'voice.wav'].includes(args.name)) return { ok: false, error: 'bad file name' };
+  if (typeof args.filePath !== 'string' || prepared.get(path.resolve(args.filePath)) !== args.name) {
+    return { ok: false, error: 'file was not prepared for sharing' };
+  }
   if (!fs.existsSync(args.filePath)) return { ok: false, error: 'file is gone' };
   try {
     const blob = await fs.openAsBlob(args.filePath);

@@ -34,6 +34,11 @@ import http from 'http';
 // calls the other's functions at top-level, only at runtime, and both are
 // hoisted function declarations, so the live bindings resolve fine.
 import { isSetupComplete } from './setupCoordinator';
+import {
+  newSoulSession, adoptExternalSoulToken, installMainFetchAuth, keysPayloadForSpawn,
+  pushKeysToSoul, removeLegacyKeysFile, writeExtensionHandoff, clearExtensionHandoff,
+  installNativeHost,
+} from './soulAuth';
 
 // Platform split. On Windows soul is launched via `powershell run_soul.ps1`
 // and the process tree is reaped with `taskkill /T /F` (no POSIX process
@@ -162,6 +167,12 @@ function markReady(window: BrowserWindow, via: 'marker' | 'health'): void {
     log(window, 'meta', '[unclaw] soul confirmed ready via /health (marker not seen yet)');
   }
   emit(window, 'soul:ready');
+  // A key save that landed while soul was still booting could not be pushed
+  // (no port yet); send the current profile once now.
+  if (keysPushPending) {
+    keysPushPending = false;
+    void pushKeysToSoul().then((ok) => { if (!ok) keysPushPending = true; });
+  }
   // If soul stays up this long, hand back a fresh respawn budget so a
   // much-later crash isn't starved by boot-time retries — but a rapid
   // ready→crash loop (crash before this fires) keeps the spent budget.
@@ -253,6 +264,7 @@ function maybeParsePorts(window: BrowserWindow, line: string): void {
     signallingStreamer: parseInt(m[2], 10),
     signallingPlayer: parseInt(m[3], 10),
   };
+  writeExtensionHandoff(livePorts);
   emit(window, 'soul:ports', livePorts);
 }
 
@@ -348,31 +360,27 @@ export function getRuntimeDir(): string {
 }
 
 // ---------------------------------------------------------------------------
-// BYOK plaintext bridge for soul.
+// BYOK keys for soul.
 //
-// soul (a separate Python binary) cannot read the safeStorage master key from
-// the macOS login Keychain: the item's ACL trusts only the Electron app that
-// created it, so soul's `security find-generic-password` shell-out triggers an
-// interactive "allow access" prompt that a headless process can never answer
-// (it just times out after 30s). This Electron process IS the trusted app, so
-// `safeStorage.decryptString()` here succeeds with no prompt. We decrypt the
-// user's apiKeys.bin and hand soul the plaintext through a 0600 file it reads
-// directly (env SOUL_BYOK_KEYS_FILE), bypassing the Keychain entirely.
-//
-// The file holds unencrypted API keys, so: mode 0600 (owner-only), it lives in
-// userData (never cloud-synced, keys stay device-local), and it's unlinked on
-// clear + on app quit so plaintext never outlives the running app.
+// soul cannot read the safeStorage master key from the login Keychain itself
+// (the item's ACL trusts only this app, so its `security` shell-out raises a
+// prompt a headless process can never answer). This process decrypts
+// apiKeys.bin and hands soul the profile. Until 2026-10-26 that went through a
+// plaintext 0600 file (apiKeys.plain.json) whose path every soul child
+// inherited; now it is a pipe on fd 3 at spawn (SOUL_BYOK_KEYS_FD=3, one JSON
+// value, then EOF) and POST /byok/keys with the soul token after a change.
+// Windows keeps the file path (powershell cannot forward an extra fd), and
+// soul only honours that path in unpackaged or Windows runs.
 const API_KEYS_BIN = 'apiKeys.bin';
 const SOUL_KEYS_BRIDGE = 'apiKeys.plain.json';
+let keysPushPending = false;
 
 export function soulKeysBridgePath(): string {
   return path.join(app.getPath('userData'), SOUL_KEYS_BRIDGE);
 }
 
-/** Decrypt apiKeys.bin and (re)write the plaintext bridge soul reads. Removes
- *  the bridge when there are no keys or decryption fails, so soul never sees a
- *  stale profile. Safe to call repeatedly (spawn, key-save). Never throws. */
-export function writeSoulKeysBridge(): void {
+/** Windows only: (re)write the plaintext bridge file soul reads. */
+function writeWindowsKeysBridge(): void {
   const fs = require('fs') as typeof import('fs');
   const bridge = soulKeysBridgePath();
   const bin = path.join(app.getPath('userData'), API_KEYS_BIN);
@@ -381,16 +389,10 @@ export function writeSoulKeysBridge(): void {
       clearSoulKeysBridge();
       return;
     }
-    let plaintext: string;
-    if (safeStorage.isEncryptionAvailable()) {
-      plaintext = safeStorage.decryptString(fs.readFileSync(bin));
-    } else {
-      // No OS crypto (rare) , apiKeys.bin was written as raw utf-8.
-      plaintext = fs.readFileSync(bin, 'utf-8');
-    }
+    const plaintext = safeStorage.isEncryptionAvailable()
+      ? safeStorage.decryptString(fs.readFileSync(bin))
+      : fs.readFileSync(bin, 'utf-8');
     fs.writeFileSync(bridge, plaintext, { mode: 0o600 });
-    // writeFileSync only applies mode on creation; force it if the file
-    // already existed with looser perms.
     try { fs.chmodSync(bridge, 0o600); } catch { /* best effort */ }
   } catch (err) {
     console.warn('[soul] keys bridge write failed', err);
@@ -398,8 +400,18 @@ export function writeSoulKeysBridge(): void {
   }
 }
 
-/** Remove the plaintext bridge. Called on apiKeys:clear and app quit so
- *  unencrypted keys never persist past the running app. Never throws. */
+/** Called after the user saves keys (apiKeys:set). Name kept for main.ts.
+ *  POSIX: push the new profile to the running soul over authenticated HTTP;
+ *  if soul is not up yet, flush on ready. Never writes plaintext to disk. */
+export function writeSoulKeysBridge(): void {
+  if (IS_WINDOWS) { writeWindowsKeysBridge(); return; }
+  if (!soulIsReady) { keysPushPending = true; return; }
+  void pushKeysToSoul().then((ok) => { if (!ok) keysPushPending = true; });
+}
+
+/** Called on apiKeys:clear and at app quit. Clears soul's in-memory keys
+ *  (apiKeys.bin is already gone on clear), removes any plaintext file an
+ *  older build left behind, and the extension handoff on quit. Never throws. */
 export function clearSoulKeysBridge(): void {
   const fs = require('fs') as typeof import('fs');
   try {
@@ -408,6 +420,7 @@ export function clearSoulKeysBridge(): void {
   } catch (err) {
     console.warn('[soul] keys bridge clear failed', err);
   }
+  if (!IS_WINDOWS && soulIsReady) void pushKeysToSoul();
 }
 
 function isPackagedSetupComplete(): boolean {
@@ -570,8 +583,16 @@ function spawnSoul(window: BrowserWindow): boolean {
   // un-answerable GUI prompt (see writeSoulKeysBridge). Refresh it from the
   // latest apiKeys.bin right before spawn so a booting soul reads current
   // keys. byok.py prefers SOUL_BYOK_KEYS_FILE over its Keychain fallback.
-  writeSoulKeysBridge();
-  childEnv.SOUL_BYOK_KEYS_FILE = soulKeysBridgePath();
+  // Fresh tokens for this launch (soul/auth.py): main, extension-scoped.
+  Object.assign(childEnv, newSoulSession());
+  delete childEnv.SOUL_BYOK_KEYS_FILE;
+  if (IS_WINDOWS) {
+    writeWindowsKeysBridge();
+    childEnv.SOUL_BYOK_KEYS_FILE = soulKeysBridgePath();
+  } else {
+    removeLegacyKeysFile();
+    childEnv.SOUL_BYOK_KEYS_FD = '3';
+  }
   // soul watches this pid and shuts itself down (UE included) if we die
   // without stopping it; an orphan with a dead stdout pipe used to 500.
   childEnv.SOUL_PARENT_PID = String(process.pid);
@@ -621,7 +642,8 @@ function spawnSoul(window: BrowserWindow): boolean {
       : spawn('bash', [resolved.script], {
       cwd: resolved.cwd,
       env: childEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      // fd 3 = the BYOK keys pipe (one JSON value, then EOF).
+      stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
       // detached:true makes the child a process-group leader on Unix
       // (via setsid()). The whole bash → soul → UE tree shares that
       // group, so we can take it down with a single `kill(-pid, ...)`
@@ -637,6 +659,14 @@ function spawnSoul(window: BrowserWindow): boolean {
   } catch (err) {
     log(window, 'meta', `[unclaw] spawn failed: ${(err as Error).message}`);
     return false;
+  }
+
+  if (!IS_WINDOWS) {
+    const keysPipe = soulProc.stdio[3] as import('stream').Writable | null;
+    if (keysPipe) {
+      keysPipe.on('error', () => { /* soul died before reading; next spawn retries */ });
+      keysPipe.end(keysPayloadForSpawn());
+    }
   }
 
   // Persistent on-disk log file in addition to the in-memory IPC stream.
@@ -798,6 +828,8 @@ export async function startSoul(
   window: BrowserWindow,
   opts: { skipProbe?: boolean } = {},
 ): Promise<void> {
+  installMainFetchAuth(() => livePorts?.http ?? null);
+  installNativeHost();
   alreadyReadyFired = false;
   soulIsReady = false;
   // Reset livePorts so a respawn doesn't surface the dead session's
@@ -839,6 +871,9 @@ export async function startSoul(
   const existing = (opts.skipProbe || app.isPackaged) ? false : await probeExistingSoul();
   if (existing) {
     log(window, 'meta', '[unclaw] soul already running externally, attaching');
+    if (!adoptExternalSoulToken(getSoulDataDir())) {
+      log(window, 'meta', '[unclaw] external soul has no readable auth_token; requests will 401');
+    }
     alreadyReadyFired = true;
     soulIsReady = true;
     // Hydrate livePorts from ports.json, the external soul wrote it
@@ -1095,6 +1130,8 @@ export function stopSoul(): void {
   intentionalStop = true;
   clearBootTimers();
   if (stableTimer) { clearTimeout(stableTimer); stableTimer = null; }
+  // The extension's token dies with this soul; do not leave it on disk.
+  clearExtensionHandoff();
   if (!soulProc) return;
   const pid = soulProc.pid;
   soulProc = null;

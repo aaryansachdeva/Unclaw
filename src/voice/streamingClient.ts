@@ -17,12 +17,13 @@
 // a plain TypeScript class with an event emitter so the React layer
 // stays thin.
 
-import { getSoulBaseUrl } from '../services/soulBase';
+import { getSoulWsUrl } from '../services/soulBase';
 
 // Derive ws:// from soul's live HTTP base. URL.parse + protocol swap
 // is overkill; the host:port is loopback-only and predictable.
 function soulWsUrl(): string {
-  return getSoulBaseUrl().replace(/^http/, 'ws') + '/transcribe-stream';
+  // getSoulWsUrl appends soul's auth token (token= query).
+  return getSoulWsUrl('/transcribe-stream');
 }
 const SAMPLE_RATE = 16_000;
 // RELATIVE path (`./`), not absolute (`/`). See vadEngine.ts for the

@@ -21,7 +21,7 @@
 
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 
 // Self-contained (this file is copied ALONE to ~/.unclaw/bin) , no relative imports.
@@ -76,7 +76,38 @@ function resolvePorts() {
       }
     } catch { /* unreadable / mid-write / not JSON , skip */ }
   }
+  if (best) best.data.__path = best.path;
   return best?.data ?? null;
+}
+
+// --- soul auth token -------------------------------------------------------
+//
+// Since 2026-10-26 soul refuses every route except /health without its
+// per-launch token (header X-Unclaw-Token). soul writes it next to its
+// ports.json (auth_token, 0600) and the app also writes
+// <userData>/soul/auth_token. Prefer the one beside the ports.json we chose,
+// so the token and the port always come from the same soul boot.
+function soulToken() {
+  const ports = resolvePorts();
+  const candidates = [];
+  if (process.env.UNCLAW_SOUL_TOKEN_FILE) candidates.push(process.env.UNCLAW_SOUL_TOKEN_FILE);
+  if (ports?.__path) candidates.push(join(dirname(ports.__path), 'auth_token'));
+  candidates.push(join(unclawUserDataDir(), 'soul', 'auth_token'));
+  for (const p of candidates) {
+    try {
+      const t = readFileSync(p, 'utf8').trim();
+      if (/^[0-9a-fA-F]{32,256}$/.test(t)) return t;
+    } catch { /* missing / unreadable */ }
+  }
+  return null;
+}
+
+/** fetch() to soul with the auth header attached. */
+function soulFetch(url, init = {}) {
+  const tok = soulToken();
+  const headers = { ...(init.headers || {}) };
+  if (tok) headers['X-Unclaw-Token'] = tok;
+  return fetch(url, { ...init, headers });
 }
 
 function soulHttpBase() {
@@ -130,7 +161,7 @@ async function postAgent() {
   const base = soulHttpBase();
   if (!base || !AGENT_NAME) return;
   try {
-    await fetch(`${base}/passthrough/agent`, {
+    await soulFetch(`${base}/passthrough/agent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ agent: AGENT_NAME, project: AGENT_PROJECT }),
@@ -149,7 +180,7 @@ async function speakOnce({ text, mood, action }) {
   if (!base) return { ok: false, delivered: 0, error: 'UnClaw soul server not found (no ports.json).' };
   let res;
   try {
-    res = await fetch(`${base}/passthrough/speak`, {
+    res = await soulFetch(`${base}/passthrough/speak`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, mood: mood || null, action: action || null, agent: AGENT_NAME, project: AGENT_PROJECT }),
@@ -210,13 +241,13 @@ async function passthroughStatus() {
   // /health reports whether soul is up + how many passthrough renderers are
   // subscribed; /passthrough/prefs reports the user's talkativeness + mute.
   try {
-    const res = await fetch(`${base}/health`, { signal: AbortSignal.timeout(4_000) });
+    const res = await soulFetch(`${base}/health`, { signal: AbortSignal.timeout(4_000) });
     const ok = res.ok;
     let j = {};
     try { j = await res.json(); } catch { /* ignore */ }
     let prefs = {};
     try {
-      const pr = await fetch(`${base}/passthrough/prefs`, { signal: AbortSignal.timeout(4_000) });
+      const pr = await soulFetch(`${base}/passthrough/prefs`, { signal: AbortSignal.timeout(4_000) });
       if (pr.ok) prefs = await pr.json();
     } catch { /* prefs optional */ }
     return {

@@ -89,6 +89,7 @@ import { ShareSheet } from './components/market/ShareSheet';
 import { canShare, captureCharacterThumb, downloadListingFiles, replaceListingThumb, type Listing } from './services/market';
 import { cloneVoice, listCustomVoices } from './services/voices';
 import { StreamLeaseOverlay } from './components/StreamLeaseOverlay';
+import { ApprovalPrompt } from './components/ApprovalPrompt';
 import { ClawsBalance } from './components/ClawsBalance';
 import { fetchClaws, earnClaws, spendOnCharacter, CHARACTER_CLAW_COST } from './services/claws';
 import {
@@ -5133,6 +5134,9 @@ function AppMain() {
           usable). Rendered first at the top level so no later sibling's
           stacking context can trap it behind the chrome. */}
       <StreamLeaseOverlay />
+      {/* Tool approvals: above every overlay so a request made from the
+          Chrome panel is still answerable here. */}
+      <ApprovalPrompt />
       {/* The stage: everything that belongs to the streamed character.
           Opening the chat pane no longer takes any of it, the window grows
           to the right instead, so the stage holds its size and nothing in
