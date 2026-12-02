@@ -176,12 +176,19 @@ export const MANIFEST: SetupManifest = {
     // pocket. Verified: HF_HUB_OFFLINE=1 + empty data dir + this tree loads
     // from the bundle and speaks in Grace's cloned voice. Bundle doubles to
     // 2.1 GB; Pocket stays the default engine, this is the expressive option.
-    url: 'https://files.fotonlabs.com/mac/assets/runtime-2026.0914.01-mac.zip',
-    sha256: '7a473c188c966abd7d775d4a7666ef64ecb9d4f5a57b681b348bd87362ab0ec8',
-    sizeBytes: 2_127_645_628,
+    // 2026.1201.01: the distilled 5 M lipsync student (soul-models/lipsync_mini_student.onnx, 22 MB, the web
+    // build's model) replaces BOTH copies of v6 (the 411 MB Core ML mlpackage and the 430 MB ONNX in
+    // Audio2Lipsync/checkpoints_onnx), plus expression_tuning.json and the lipsync thread cap. Built from the
+    // 0914.01 zip with only those changes. 2.13 GB -> 1.35 GB. Needs the soul that boots the student
+    // (SOUL_LIPSYNC_DEFAULT, "v6 not installed" fallback): never point remote latest.json `assets` at this
+    // bundle while installs with an older soul exist. Staged at Unclaw-Mac/release-staging/; UPLOAD
+    // (Path C, new key) BEFORE building a DMG with this manifest.
+    url: 'https://files.fotonlabs.com/mac/assets/runtime-2026.1201.01-mac.zip',
+    sha256: '10925728a80748631a473bd612516273c4bab639c9d383731d301331ace63114',
+    sizeBytes: 1_351_047_328,
     // Seeds the updater ledger (see unreal above). MUST equal the `assets`
     // version in remote latest.json.
-    version: '2026.0914.01',
+    version: '2026.1201.01',
   },
 
   // Paid character paks. Cooked as per-character chunks (chunk1=ava ..

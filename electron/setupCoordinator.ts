@@ -701,11 +701,12 @@ async function runStageModels(
   // We treat the assets dir as a single unit, if any required sub-tree
   // is missing OR the version stamp mismatches, we re-extract the bundle.
   // Cheap to recheck; expensive to half-install on a network blip.
+  // What the current bundle must contain (2026.1201.01: the distilled lipsync student replaced both copies of the
+  // 411-430 MB v6 model; ExpressModelv8 and the t2f weights left in 2026.0805.02).
   const required = [
     'Audio2Lipsync/python/src',
-    'ExpressModelv8/src',
-    'soul-models/lipsync_v6_fp16.mlpackage',
-    'soul-models/t2f_v8_fp16.mlpackage',
+    'soul-models/lipsync_mini_student.onnx',
+    'soul-models/emotions.json',
   ];
   const allPresent = required.every((rel) =>
     fs.existsSync(path.join(paths.assets, rel)),
@@ -724,7 +725,7 @@ async function runStageModels(
     id: 'models',
     progress: 0,
     headline: 'Downloading models…',
-    detail: '~700 MB',
+    detail: '~1.35 GB',
   });
 
   const zipPath = path.join(paths.root, 'assets-download.zip');
