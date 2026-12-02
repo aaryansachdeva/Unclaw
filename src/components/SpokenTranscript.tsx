@@ -1,4 +1,5 @@
-// The conversation, written out down the left of the stage (under the greeting) while the chat pane is closed. Her newest reply appears
+// The conversation, written out down the left of the stage (under the greeting) while the chat pane is closed,
+// with the big model's live activity ("thinking", tool calls) as its newest line during an escalation. Her newest reply appears
 // word by word as she says it (timing from transcript/spokenTranscript); everything before it stays above, drifting
 // up and blurring out towards the top. It floats on the stream with no surface of its own (text-shadow only, the
 // "text-shadow over backdrop" principle) and takes no pointer events: the chat pane is the place to read and scroll.
@@ -11,27 +12,34 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import type { Turn } from '../hooks/useChatMemory';
 import { getTranscript, subscribeTranscript } from '../transcript/spokenTranscript';
+import { PulseGrid } from './PulseGrid';
 
 /** How many recent turns are drawn (older ones are long gone into the blur anyway). */
 const MAX_TURNS = 14;
 /** Share of the column's height, from the top, over which words blur and fade out. */
-const FADE_SHARE = 0.55;
+const FADE_SHARE = 0.7;
+/** Turns before the latest exchange sit back a little; the latest exchange is at full strength. */
+const OLDER_OPACITY = 0.62;
 const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)';
 
 const split = (t: string) => t.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
 
-export function SpokenTranscript({ turns, show, top, bottom, left }: {
+export function SpokenTranscript({ turns, show, top, bottom, left, status = [] }: {
   turns: Turn[];
   show: boolean;
-  /** The column spans top to bottom (px in the stage): below the greeting, above the input bar. */
+  /** Highest the column may reach (px from the stage top, below the greeting). */
   top: number;
+  /** Bottom edge (px from the stage bottom, above the input bar). */
   bottom: number;
   left: number;
+  /** Escalation activity ("thinking", tool calls), shown as the newest line while the big model works. */
+  status?: Array<{ id: number; text: string }>;
 }) {
   const live = useSyncExternalStore(subscribeTranscript, getTranscript);
   const reduce = useReducedMotion() ?? false;
   const boxRef = useRef<HTMLDivElement>(null);
   const wordRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const statusRef = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<{ offset: number; height: number; tops: number[] }>({ offset: 0, height: 0, tops: [] });
   const [resizeTick, setResizeTick] = useState(0);
 
@@ -44,11 +52,14 @@ export function SpokenTranscript({ turns, show, top, bottom, left }: {
         if (recent[i].role === 'assistant') { if (recent[i].content.trim() === live.text) liveIdx = i; break; }
       }
     }
+    // The latest exchange: from the last user turn on.
+    let lastUser = -1;
+    for (let i = recent.length - 1; i >= 0; i -= 1) if (recent[i].role === 'user') { lastUser = i; break; }
     let g = 0;
     return recent.map((t, i) => {
       const words = split(t.content);
       const shown = i === liveIdx ? live.revealed : words.length;
-      const block = { key: `${t.ts}-${i}`, role: t.role, words, shown, first: g };
+      const block = { key: `${t.ts}-${i}`, role: t.role, words, shown, first: g, older: i < lastUser };
       g += words.length;
       return block;
     });
@@ -72,19 +83,22 @@ export function SpokenTranscript({ turns, show, top, bottom, left }: {
     if (!box) return;
     const height = box.clientHeight;
     const tops = wordRefs.current.slice(0, total).map((el) => (el ? el.offsetTop : 0));
+    // The newest thing said (or the activity line while the big model works) sits on the bottom line.
+    const st = statusRef.current;
     const a = anchor >= 0 ? wordRefs.current[anchor] : null;
-    const offset = a ? Math.max(0, a.offsetTop + a.offsetHeight - height) : 0;
+    const bottomEdge = st ? st.offsetTop + st.offsetHeight : a ? a.offsetTop + a.offsetHeight : 0;
+    const offset = Math.max(0, bottomEdge - height);
     setLayout((prev) => (prev.offset === offset && prev.height === height && prev.tops.length === tops.length
       && prev.tops.every((v, i) => v === tops[i]) ? prev : { offset, height, tops }));
-  }, [blocks, anchor, total, show, resizeTick]);
+  }, [blocks, anchor, total, show, resizeTick, status.length]);
 
   const fadeZone = Math.max(1, layout.height * FADE_SHARE);
-  const wordStyle = (gi: number, said: boolean): CSSProperties => {
+  const wordStyle = (gi: number, said: boolean, older: boolean): CSSProperties => {
     if (!said) return { opacity: 0, filter: reduce ? 'none' : 'blur(4px)', transition: `opacity 0.38s ${EASE}, filter 0.38s ${EASE}` };
     const y = (layout.tops[gi] ?? 0) - layout.offset;
     const t = Math.min(1, Math.max(0, y / fadeZone));
     return {
-      opacity: t * t * (3 - 2 * t),
+      opacity: t * t * (3 - 2 * t) * (older ? OLDER_OPACITY : 1),
       filter: reduce || t >= 1 ? 'none' : `blur(${((1 - t) * 4).toFixed(2)}px)`,
       transition: `opacity 0.6s ${EASE}, filter 0.6s ${EASE}`,
     };
@@ -104,9 +118,10 @@ export function SpokenTranscript({ turns, show, top, bottom, left }: {
           style={{
             position: 'absolute',
             left,
-            top,
             bottom,
-            width: 'min(34%, 380px)',
+            // Grows with the window; never higher than the greeting allows.
+            width: 'clamp(280px, 38%, 760px)',
+            height: `min(38vh, calc(100% - ${top + bottom}px))`,
             zIndex: 29,
             pointerEvents: 'none',
           }}
@@ -138,13 +153,38 @@ export function SpokenTranscript({ turns, show, top, bottom, left }: {
                   {b.words.map((w, wi) => {
                     const gi = b.first + wi;
                     return (
-                      <span key={wi} ref={(el) => { wordRefs.current[gi] = el; }} style={wordStyle(gi, wi < b.shown)}>
+                      <span key={wi} ref={(el) => { wordRefs.current[gi] = el; }} style={wordStyle(gi, wi < b.shown, b.older)}>
                         {w}{wi < b.words.length - 1 ? ' ' : ''}
                       </span>
                     );
                   })}
                 </p>
               ))}
+              <AnimatePresence initial={false}>
+                {status.length > 0 && (
+                  <motion.div
+                    key="status"
+                    ref={statusRef}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, transition: { duration: 0.2 } }}
+                    transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                    style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 3 }}
+                  >
+                    {status.map((s, i) => {
+                      const newest = i === status.length - 1;
+                      return (
+                        <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 8, opacity: newest ? 0.95 : 0.42, transition: `opacity 0.4s ${EASE}` }}>
+                          {newest && <PulseGrid size={14} />}
+                          <span style={{ fontSize: 13, fontWeight: 500, fontStyle: 'italic', letterSpacing: '0.01em', color: 'var(--text-secondary)' }}>
+                            {s.text}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </div>
         </motion.div>

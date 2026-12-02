@@ -24,7 +24,6 @@ import { dressCharacter, type DressScope } from './wardrobe/dressCharacter';
 import { wardrobeDefaultsFor } from './wardrobe/catalog';
 import { cameraCustomize, cameraCustomizeFace, cameraSetup, cameraPanelShift, cameraForMode, cameraDefaultFor, type CameraMode } from './wardrobe/camera';
 import { resolveBlendAxes } from './wardrobe/camera';
-import { PulseGrid } from './components/PulseGrid';
 import { hexToRgb01, round3 } from './components/ColorPickerPanel';
 import { useEnvironment } from './hooks/useEnvironment';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -5533,7 +5532,7 @@ function AppMain() {
       {!setupActive && (
       <GlanceColumn
         side="right"
-        top={GREETING_TOP}
+        top={GREETING_TOP + greetingHeight + 28}
         reminders={onboardingComplete ? reminders : null}
         onCompleteReminder={(id) => {
           // Optimistic: the row already ticked itself; drop it from the
@@ -5652,69 +5651,6 @@ function AppMain() {
             ...stageBox,
           }}
         >
-          {/* Escalation status, stacked text-only labels streaming the
-              current activity ("thinking", "navigating", etc.) just
-              above the input bar. Newest at bottom in full opacity;
-              prior at half opacity; oldest exits upward. */}
-          <div
-            style={{
-              position: 'absolute',
-              left: 32,
-              // Sits above the screenshot-thumbnail anchor (122) so
-              // the two never overlap; floats higher when the chip
-              // row is present.
-              bottom: attachedImages.length > 0 ? 220 : 122,
-              zIndex: 31,
-              pointerEvents: 'none',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 4,
-              alignItems: 'flex-start',
-              transition: 'bottom 0.28s cubic-bezier(0.16, 1, 0.3, 1)',
-            }}
-          >
-            <AnimatePresence initial={false}>
-              {!chatPaneOpen && escalating && statusHistory.map((s, i) => {
-                const isNewest = i === statusHistory.length - 1;
-                return (
-                  <motion.div
-                    key={s.id}
-                    layout
-                    initial={{ opacity: 0, y: 10, filter: 'blur(3px)' }}
-                    animate={{
-                      opacity: isNewest ? 0.95 : 0.42,
-                      y: 0,
-                      filter: 'blur(0px)',
-                    }}
-                    exit={{ opacity: 0, y: -10, filter: 'blur(3px)' }}
-                    transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                    }}
-                  >
-                    {/* Accent-tinted ripple loader leads the live activity label. */}
-                    {isNewest && <PulseGrid size={16} style={{ marginBottom: 1 }} />}
-                    <span
-                      style={{
-                        fontSize: 14,
-                        fontWeight: 500,
-                        fontStyle: 'italic',
-                        letterSpacing: '0.01em',
-                        color: 'var(--text-secondary)',
-                        textShadow: '0 1px 3px rgba(0, 0, 0, 0.6)',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {s.text}
-                    </span>
-                  </motion.div>
-                );
-              })}
-            </AnimatePresence>
-          </div>
-
           {/* Pending screenshot stack, chips above the bar, animate
               in from below, hover reveals × per chip, full row rides
               along on send. */}
@@ -5785,11 +5721,10 @@ function AppMain() {
               turns={memory.turns}
               show={!chatPaneOpen && isConnected && !customizationActive}
               top={GREETING_TOP + greetingHeight + 28}
-              // Above the input bar, and above the escalation status lines and staged screenshots that share
-              // this bottom-left corner while they are up.
-              bottom={Math.max(16 + barHeight + 18,
-                (!chatPaneOpen && escalating && statusHistory.length ? (attachedImages.length > 0 ? 220 : 122) + statusHistory.length * 24 + 8 : 0),
-                (attachedImages.length > 0 ? 220 : 0))}
+              // Above the input bar, and above staged screenshots, which share this bottom-left corner.
+              bottom={Math.max(16 + barHeight + 18, attachedImages.length > 0 ? 220 : 0)}
+              // Escalation activity ("thinking", tool calls) as the newest line of the conversation.
+              status={escalating ? statusHistory : []}
               left={30}
             />
           )}
@@ -5885,7 +5820,6 @@ function AppMain() {
                   onAttachImages={handleAttachImages}
                   canAttachImages={canAttachImages}
                   chatPaneOpen={chatPaneOpen}
-                  onToggleChatPane={() => setChatPaneOpen((o) => !o)}
                   leadingControls={isConnected && !customizationActive ? (
                     <>
                       {/* Character controls, in the bar since 2026-12-02 (they used to float over her
