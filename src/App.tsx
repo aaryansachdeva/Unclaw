@@ -2770,10 +2770,13 @@ function AppMain() {
       // Chatterbox (2026-09-15) streams too: its runtime emits clean
       // per-sentence chunks like supertonic, and one-shot /chat made the
       // user wait for the whole reply's synthesis before the first word.
+      // ElevenLabs (2026-12-02): soul requests it sentence by sentence (providers/tts/elevenlabs.py), so it streams
+      // the same way; she starts after the first sentence (~0.5 s) instead of the whole reply.
       const localStreamingTts =
         (keys.tts_provider === 'kokoro' && keys.kokoro_mode === 'recommended') ||
         keys.tts_provider === 'supertonic' ||
-        keys.tts_provider === 'chatterbox';
+        keys.tts_provider === 'chatterbox' ||
+        keys.tts_provider === 'elevenlabs';
       if (localStreamingTts) {
         // A lone camera frame streams too: soul's streaming endpoint hands
         // images to the (vision-capable) chat model exactly like /chat.
