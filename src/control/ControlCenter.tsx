@@ -4,6 +4,7 @@
 // to everything that uses the library (chat moods, idle beats, gestures). The right column is live: how the
 // expression mixes with lipsync while she talks (saved at once), a talk test, neck posture, body clips, face sliders.
 // Idle beats are held while the window is open.
+import { PresencePanel } from './PresencePanel';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   evalKeys, faceNeutral, getCatalog, playClip, saveSpeech, saveTuning, sendUE, setHold, takeHead, talk,
@@ -447,6 +448,8 @@ export function ControlCenter() {
         </section>
 
         <aside className="cc-side">
+          <PresencePanel onStatus={setStatus} />
+
           <div className="cc-panel cc-pad">
             <span className="cc-label">While she talks</span>
             <Seg value={sm.mode} onChange={(m) => updateSpeech({ ...speech, mode: m })} options={SPEECH_MODES} />

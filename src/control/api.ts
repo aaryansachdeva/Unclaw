@@ -112,3 +112,26 @@ export function evalTrack(track: HeadTrack | null | undefined, t: number): [numb
   const at = (c: number[]) => c[i0] + (c[i1] - c[i0]) * f;
   return [at(track.yaw), at(track.pitch), at(track.roll)];
 }
+
+// Presence clips (listening sounds, reactions, thinking fillers): soul/presence.py.
+export interface PresenceClip { id: string; category: string; text: string; mood: string; model: string; duration: number; heard?: string }
+export interface PresenceLibrary { character: string; categories: Record<string, number>; clips: PresenceClip[]; voice?: string; generated?: string }
+
+export const presenceCharacters = () => soul<{ characters: string[] }>('/presence/characters');
+export const presenceLibrary = (character: string) =>
+  soul<PresenceLibrary>(`/presence/clips?character=${encodeURIComponent(character)}&detail=true`);
+
+/** Play a clip (or a take from a category, as the app would) through her face, via the main window's connection. */
+export async function playPresence(character: string, pick: { clip?: string; category?: string }): Promise<{ id: string; text: string; duration: number }> {
+  const job = await soul<{ id: string; mood?: string; behavior?: string; response?: string; duration?: number; presence?: { clip: string } }>(
+    '/presence/play', 'POST', { character, clip: pick.clip ?? '', category: pick.category ?? '' });
+  const text = job.response ?? '';
+  sendUE({
+    EventType: 'respond_with_mood_server',
+    JobId: job.id,
+    Mood: job.mood ?? 'neutral',
+    Response: btoa(unescape(encodeURIComponent(text))),
+    Behavior: job.behavior ?? '',
+  });
+  return { id: job.presence?.clip ?? job.id, text, duration: job.duration ?? 0 };
+}
