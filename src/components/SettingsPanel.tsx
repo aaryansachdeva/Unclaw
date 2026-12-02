@@ -10,6 +10,7 @@
 // graphics restart prompt, BYOK key flow, Esc/click-outside, save bar
 // only-when-dirty. Public props unchanged.
 
+import { presenceEnabled, setPresenceEnabled } from '../voice/presence';
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -905,6 +906,7 @@ function VoiceFacet({ draft, update, voiceAgents, onAssignVoice }: PaneContext &
           />
         )}
 
+        <PresenceControl />
         {LIVE_SPEECH_AVAILABLE && <LiveSpeechControls />}
         {import.meta.env.DEV && window.electronAPI?.control && (
           <FieldStack label="Control center (dev)" aside={<InlineHint>Cmd+Alt+Shift+C</InlineHint>}>
@@ -924,6 +926,16 @@ function VoiceFacet({ draft, update, voiceAgents, onAssignVoice }: PaneContext &
         <PassthroughVoiceControls />
       </Stack>
     </Composition>
+  );
+}
+
+/** Her listening sounds, reactions and thinking fillers (src/voice/presence.ts). Stored per device. */
+function PresenceControl() {
+  const [on, setOn] = useState(presenceEnabled());
+  return (
+    <FieldStack label="Listening sounds" aside={<InlineHint>mm-hmm, reactions and a thinking hmm while you talk</InlineHint>}>
+      <Lever on={on} onChange={(v) => { setPresenceEnabled(v); setOn(v); }} onLabel="On" offLabel="Off" />
+    </FieldStack>
   );
 }
 

@@ -19,6 +19,7 @@ import { CameraModeToggle } from './components/CameraModeToggle';
 import { BarIconButton } from './components/BarIconButton';
 import { SpokenTranscript } from './components/SpokenTranscript';
 import { speakReply, speakChunk, finishStream, clearTranscript } from './transcript/spokenTranscript';
+import { configurePresence, presenceOnState, presenceOnPause, presenceArmThinking, presenceReplyStarted, presenceGreet, stripPresenceEcho } from './voice/presence';
 import { StreamEffects } from './components/StreamEffects';
 import { dressCharacter, type DressScope } from './wardrobe/dressCharacter';
 import { wardrobeDefaultsFor } from './wardrobe/catalog';
@@ -2084,6 +2085,7 @@ function AppMain() {
     isAISpeakingRef.current = false;
     aiSpeakingUntilRef.current = 0;
     clearTranscript();   // the rest of the reply is not going to be spoken
+    presenceReplyStarted();   // and no thinking sound for it either
   }, []);
 
   // Forward declaration for cross-references between voice and chat.
@@ -2197,6 +2199,7 @@ function AppMain() {
   // can reach the later-defined camera helper.
   const triggerActionCameraRef = useRef<((actionName?: string) => void) | null>(null);
   const dispatchChatResult = useCallback((result: SoulChatResult) => {
+    presenceReplyStarted();
     let addedTurn: Turn | null = null;
     if (result.response) {
       // memory.add returns the created Turn (with its generated ts)
@@ -2314,6 +2317,7 @@ function AppMain() {
    *  to keep UE from auto-fetching at synthesis rate; the renderer is
    *  the authority on when each chunk plays. */
   const dispatchChatChunk = useCallback((chunk: SoulChatChunk) => {
+    presenceReplyStarted();
     if (!pixelStreaming) return;
     // This chunk's audio starts playing about now and runs for its own
     // duration. Push the mic gate past it (plus a margin for the WebRTC
@@ -2674,6 +2678,7 @@ function AppMain() {
     setIsSending(true);
     isAISpeakingRef.current = true;
     clearTranscript();   // a new turn: the previous reply's transcript goes
+    presenceArmThinking();   // "hmm..." if her reply is slow to start
 
     // Record the user turn, with any staged screenshots so the chat
     // pane renders them in-bubble. Image-only sends (no text) still
@@ -3013,7 +3018,8 @@ function AppMain() {
 
   const voice = useVoiceAgent({
     onTranscript: (text) => {
-      const trimmed = text.trim();
+      // Her own listening sounds ("mm-hmm") picked up by the mic are not part of your turn.
+      const trimmed = stripPresenceEcho(text.trim());
       if (!trimmed) return;
 
       // Echo guard. The timing gate can't be trusted: nothing observes
@@ -4755,6 +4761,41 @@ function AppMain() {
   }, [authToken, addInstance, setInstanceIdentity, setInstancePersona, setInstanceWardrobe, setInstanceCommunity, switchUeToAgent]);
 
   const isConnected = connectionState === 'connected';
+  // Presence (src/voice/presence.ts): her listening sounds and reactions at your mid-turn pauses, a thinking sound
+  // when a reply is slow to start, a hello when voice mode turns on. Clips go to the character like a reply but stay
+  // out of the chat history and the transcript, and never hold the mic gate.
+  const presenceCharRef = useRef<string | null>(null);
+  presenceCharRef.current = persona.id ?? null;
+  useEffect(() => {
+    if (!pixelStreaming) return;
+    configurePresence({
+      characterId: () => presenceCharRef.current,
+      isAISpeaking: () => isAISpeakingRef.current,
+      dispatch: (job) => {
+        pixelStreaming.emitUIInteraction({
+          EventType: 'respond_with_mood_server',
+          JobId: job.id,
+          Mood: job.mood ?? 'neutral',
+          Response: toBase64(job.response ?? ''),
+          Behavior: job.behavior ?? '',
+          Timestamp: new Date().toISOString(),
+        });
+        void fetch(`${getSoulBaseUrl()}/broadcast/${job.id}`, { method: 'POST' }).catch(() => {});
+      },
+    });
+  }, [pixelStreaming]);
+  useEffect(() => { presenceOnState(voice.state); }, [voice.state]);
+  useEffect(() => {
+    if (voice.state !== 'trailing') return;
+    presenceOnPause(voice.silence.elapsedMs, voice.silence.requiredMs, `${streaming.committed} ${streaming.tentative}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voice.state, voice.silence.elapsedMs, voice.silence.requiredMs]);
+  const wasListeningRef = useRef(false);
+  useEffect(() => {
+    if (voice.isListening && !wasListeningRef.current) presenceGreet();
+    wasListeningRef.current = voice.isListening;
+  }, [voice.isListening]);
+
   // Keeps the live speech model warm while its setting is on (soul is up once the engine is connected).
   useLiveSpeechWarmer(isConnected);
 

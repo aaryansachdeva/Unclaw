@@ -1,0 +1,165 @@
+// Presence: the small sounds a character makes so talking to her feels like talking to someone. Clips are
+// pre-rendered per character (soul/tools/presence_gen.py) and played through the face by soul's /presence/play,
+// which returns a job this module sends to the character like a reply (kept out of chat history and transcript).
+//
+// When she makes them:
+//  - listening: in voice mode, at a pause in the middle of your turn (the endpointer is in 'trailing' but still
+//    expects more), now and then: a continuer ("mm-hmm", "yeah"), or a reaction when what you just said calls for
+//    one ("oh no" for bad news, "oh wow" for good, a laugh for something funny, "really?" for a surprise).
+//    Never in your first second and a half, never within a few seconds of the last one, never while she speaks.
+//  - thinking: a "hmm..." / "okay, so..." if her reply hasn't started 0.9 s after you finish.
+//  - greeting: "hey!" / "I'm listening." when you turn voice mode on.
+// The words of every clip she played are remembered for a short while so the transcriber's copy of them (her voice
+// leaking into the mic) can be stripped from your turn (stripPresenceEcho).
+
+import { getSoulBaseUrl } from '../services/soulBase';
+
+export type PresenceCategory =
+  | 'continuer' | 'positive' | 'sympathy' | 'amused' | 'surprise' | 'thinking' | 'ack' | 'greeting';
+
+export interface PresenceJob {
+  id: string;
+  mood?: string;
+  behavior?: string;
+  duration?: number;
+  response?: string;
+}
+
+const PREF_KEY = 'unclaw.presence';
+const MIN_GAP_MS = 4500;          // between listening sounds
+const TURN_GRACE_MS = 1500;       // no sounds this early in your turn
+const PAUSE_MS = 280;             // a pause this long, with the endpointer still expecting more, is a cue
+const CONTINUER_CHANCE = 0.55;
+const THINKING_AFTER_MS = 900;
+
+export function presenceEnabled(): boolean {
+  try { return localStorage.getItem(PREF_KEY) !== 'off'; } catch { return true; }
+}
+export function setPresenceEnabled(on: boolean): void {
+  try { localStorage.setItem(PREF_KEY, on ? 'on' : 'off'); } catch { /* ignore */ }
+}
+
+// What you just said, by the reaction it calls for. Checked on the words since the last cue only.
+const REACTIONS: Array<[PresenceCategory, RegExp]> = [
+  ['sympathy', /\b(died|passed away|funeral|sick|ill|hospital|hurts?|lost (my|our|the)|broke up|breakup|dumped|fired|laid off|failed|rejected|terrible|awful|horrible|stressed|exhausted|anxious|depressed|sad|crying|cried|miss (him|her|them)|worst)\b/i],
+  ['positive', /\b(got the job|promoted|promotion|won|passed|engaged|married|accepted|finally|amazing|awesome|incredible|excited|so happy|best (day|thing)|nailed it|shipped|launched|bought a)\b/i],
+  ['amused', /\b(haha+|lol|lmao|funny|hilarious|joke|ridiculous|so dumb|cracked me up)\b/i],
+  ['surprise', /\b(guess what|you won't believe|can you believe|out of nowhere|suddenly|turns out|plot twist|crazy|insane|wild)\b/i],
+];
+
+type Dispatch = (job: PresenceJob) => void;
+
+interface PresenceDeps {
+  characterId: () => string | null;
+  isAISpeaking: () => boolean;
+  dispatch: Dispatch;
+}
+
+let deps: PresenceDeps | null = null;
+let turnStart = 0;
+let lastSoundAt = 0;
+let pauseCued = false;
+let usedThisTurn = new Set<PresenceCategory>();
+let cueTextFrom = 0;              // index into the partial transcript where the last cue looked
+let thinkingTimer: number | null = null;
+let inFlight = false;
+const recentClipText: Array<{ text: string; at: number }> = [];
+
+export function configurePresence(d: PresenceDeps): void { deps = d; }
+
+async function play(category: PresenceCategory): Promise<boolean> {
+  const id = deps?.characterId();
+  if (!deps || !id || inFlight || !presenceEnabled()) return false;
+  inFlight = true;
+  try {
+    const res = await fetch(`${getSoulBaseUrl()}/presence/play`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ character: id, category }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return false;        // no clips for this character: stay quiet
+    const job = (await res.json()) as PresenceJob;
+    deps.dispatch(job);
+    lastSoundAt = performance.now();
+    if (import.meta.env.DEV) console.debug(`[presence] ${category}: ${job.response ?? ''} (${(job.duration ?? 0).toFixed(2)}s)`);
+    if (job.response) {
+      recentClipText.push({ text: job.response, at: Date.now() });
+      while (recentClipText.length > 8) recentClipText.shift();
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    inFlight = false;
+  }
+}
+
+/** Voice mode endpointer state changes (idle / armed / speech / trailing / ended). */
+export function presenceOnState(state: string): void {
+  const now = performance.now();
+  if (state === 'speech') {
+    if (turnStart === 0) {
+      turnStart = now;
+      usedThisTurn = new Set();
+      cueTextFrom = 0;
+    }
+    pauseCued = false;
+  } else if (state === 'ended' || state === 'idle') {
+    turnStart = 0;
+    pauseCued = false;
+  }
+}
+
+/** Silence timer while the endpointer is in 'trailing': elapsed vs required ms. `partial` is the live transcript. */
+export function presenceOnPause(elapsedMs: number, requiredMs: number, partial: string): void {
+  if (!deps || pauseCued || turnStart === 0) return;
+  const now = performance.now();
+  if (elapsedMs < PAUSE_MS || requiredMs - elapsedMs < 350) return;     // too short, or the turn is about to end
+  if (now - turnStart < TURN_GRACE_MS || now - lastSoundAt < MIN_GAP_MS || deps.isAISpeaking()) return;
+  pauseCued = true;
+  const fresh = partial.slice(cueTextFrom);
+  cueTextFrom = partial.length;
+  const hit = REACTIONS.find(([cat, re]) => !usedThisTurn.has(cat) && re.test(fresh));
+  if (hit) {
+    usedThisTurn.add(hit[0]);
+    void play(hit[0]);
+  } else if (Math.random() < CONTINUER_CHANCE) {
+    void play('continuer');
+  }
+}
+
+/** A turn of yours was just sent: if her reply hasn't started in a moment, she makes a thinking sound. */
+export function presenceArmThinking(): void {
+  presenceReplyStarted();
+  if (!presenceEnabled()) return;
+  thinkingTimer = window.setTimeout(() => {
+    thinkingTimer = null;
+    void play('thinking');
+  }, THINKING_AFTER_MS);
+}
+
+/** Her reply audio is going out: no thinking sound now. */
+export function presenceReplyStarted(): void {
+  if (thinkingTimer !== null) window.clearTimeout(thinkingTimer);
+  thinkingTimer = null;
+}
+
+/** Voice mode just turned on. */
+export function presenceGreet(): void {
+  if (deps && !deps.isAISpeaking()) void play('greeting');
+}
+
+/** Remove her own clip words (picked up by the mic) from a transcript of your turn. */
+export function stripPresenceEcho(text: string): string {
+  const cutoff = Date.now() - 20000;
+  let out = ` ${text} `;
+  for (const c of recentClipText) {
+    if (c.at < cutoff) continue;
+    const words = c.text.toLowerCase().replace(/[^a-z' ]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) continue;
+    const re = new RegExp(`[\\s,.!?]+${words.map((w) => w.replace(/'/g, "'?")).join('[\\s,.!?-]+')}[\\s,.!?]+`, 'i');
+    out = out.replace(re, ' ');
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
