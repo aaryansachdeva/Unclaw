@@ -5532,7 +5532,9 @@ function AppMain() {
       {!setupActive && (
       <GlanceColumn
         side="right"
-        top={GREETING_TOP + greetingHeight + 28}
+        // Level with the greeting's headline (clear of the account pill above); the column runs down to just above
+        // the input bar and scrolls past that.
+        top={GREETING_TOP + 80}
         reminders={onboardingComplete ? reminders : null}
         onCompleteReminder={(id) => {
           // Optimistic: the row already ticked itself; drop it from the
