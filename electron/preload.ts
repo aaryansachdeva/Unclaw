@@ -385,6 +385,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
    *  'native' for the Unreal process. Fixed for the life of the window. */
   renderer: process.env.UNCLAW_RENDERER === 'web' ? 'web' : 'native',
 
+  /** Dev control center (dev builds only, electron/controlWindow.ts). open: from the main window; sendUE: from the
+   *  control window, a UI descriptor for the character; onUE: the main window receives those and emits them. */
+  control: {
+    open: () => ipcRenderer.send('control:open'),
+    sendUE: (descriptor: Record<string, unknown>) => ipcRenderer.send('control:ue', descriptor),
+    onUE: (cb: (descriptor: Record<string, unknown>) => void) => {
+      const handler = (_e: unknown, d: Record<string, unknown>) => cb(d);
+      ipcRenderer.on('control:ue', handler);
+      return () => ipcRenderer.removeListener('control:ue', handler);
+    },
+  },
+
   // Window controls.
   minimize: () => ipcRenderer.send('window:minimize'),
   close: () => ipcRenderer.send('window:close'),

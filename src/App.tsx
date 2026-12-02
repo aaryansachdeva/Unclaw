@@ -4839,6 +4839,15 @@ function AppMain() {
     onNotificationClick: () => { if (activeWidget !== 'reminders') handleToggleWidget('reminders'); },
   });
 
+  // Dev control center (electron/controlWindow.ts): descriptors it sends (body clips, neck posture, camera) go to the
+  // character through this window's connection, native stream or in-page web engine alike.
+  useEffect(() => {
+    if (!import.meta.env.DEV || !pixelStreaming) return undefined;
+    return window.electronAPI?.control?.onUE((d) => {
+      pixelStreaming.emitUIInteraction({ ...d, Timestamp: new Date().toISOString() });
+    });
+  }, [pixelStreaming]);
+
   // Body-idle resync. A renderer refresh/crash tears down the stream
   // session and the fresh one starts on the default body-idle loop,
   // while soul still holds the real rotation state ("we lose the

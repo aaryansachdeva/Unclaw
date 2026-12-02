@@ -64,7 +64,7 @@ export function isAppUrl(url: string | undefined | null): boolean {
 // Trusted webContents registry
 // ---------------------------------------------------------------------------
 
-type Kind = 'main' | 'overlay';
+type Kind = 'main' | 'overlay' | 'control';
 const trusted = new Map<number, Kind>();
 
 /** The screenshot overlay is a data: page; it only needs its own channels. */
@@ -72,6 +72,14 @@ const OVERLAY_CHANNELS = new Set([
   'screenshot:overlay-ready',
   'screenshot:complete',
   'screenshot:cancel',
+]);
+
+/** The dev control center (dev builds only): soul's address and token, and sending UI descriptors to the
+ *  character through the main window. Nothing else (no keys, files, shell or window control). */
+const CONTROL_CHANNELS = new Set([
+  'soul:get-ports',
+  'soul:getToken',
+  'control:ue',
 ]);
 
 export function registerTrustedWindow(win: BrowserWindow, kind: Kind): void {
@@ -98,6 +106,9 @@ export function isTrustedSender(event: IpcMainEvent | IpcMainInvokeEvent, channe
   if (frame.parent) return false;
   if (kind === 'overlay') {
     return OVERLAY_CHANNELS.has(channel) && frame.url.startsWith('data:text/html');
+  }
+  if (kind === 'control') {
+    return CONTROL_CHANNELS.has(channel) && isAppUrl(frame.url);
   }
   return isAppUrl(frame.url);
 }

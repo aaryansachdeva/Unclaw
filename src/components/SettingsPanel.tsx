@@ -906,6 +906,21 @@ function VoiceFacet({ draft, update, voiceAgents, onAssignVoice }: PaneContext &
         )}
 
         {LIVE_SPEECH_AVAILABLE && <LiveSpeechControls />}
+        {import.meta.env.DEV && window.electronAPI?.control && (
+          <FieldStack label="Control center (dev)" aside={<InlineHint>Cmd+Alt+Shift+C</InlineHint>}>
+            <button
+              type="button"
+              onClick={() => window.electronAPI?.control?.open()}
+              style={{
+                alignSelf: 'flex-start', padding: '6px 14px', borderRadius: 999,
+                border: '1px solid var(--glass-border)', background: 'transparent',
+                color: 'var(--text-primary)', fontSize: 11.5, cursor: 'pointer',
+              }}
+            >
+              Open expressions, gestures, takes and posture
+            </button>
+          </FieldStack>
+        )}
         <PassthroughVoiceControls />
       </Stack>
     </Composition>

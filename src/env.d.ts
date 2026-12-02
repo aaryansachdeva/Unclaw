@@ -12,6 +12,12 @@ interface ElectronAPI {
   platform: string;
   /** 'web': the character is drawn by the in-page web engine (src/webEngine); 'native': the Unreal process. */
   renderer?: 'web' | 'native';
+  /** Dev control center (dev builds only, electron/controlWindow.ts). */
+  control?: {
+    open: () => void;
+    sendUE: (descriptor: Record<string, unknown>) => void;
+    onUE: (cb: (descriptor: Record<string, unknown>) => void) => () => void;
+  };
   minimize: () => void;
   close: () => void;
   togglePin: (pinned: boolean) => void;

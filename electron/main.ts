@@ -29,6 +29,7 @@ import { packageForListing, voiceClipPath, uploadListingFile, downloadListing } 
 import { getAppShellState, quitAndInstallAppUpdate } from './appShellUpdater';
 import * as directSurface from './directSurface';
 import * as webRenderer from './webRenderer';
+import { openControlWindow, registerControlIpc } from './controlWindow';
 import * as streamLease from './streamLease';
 
 // ---- SECURITY (electron hardening): IPC sender guard -------------------
@@ -587,6 +588,12 @@ function createWindow() {
   // SECURITY: packaged builds have no devtools at all (devTools: false
   // above); a field build that needs inspecting is a dev build.
   if (!app.isPackaged) mainWindow.webContents.on('before-input-event', (_event, input) => {
+    // Cmd+Alt+Shift+C: the dev control center (electron/controlWindow.ts).
+    if ((input.meta || input.control) && input.alt && input.shift && input.key.toLowerCase() === 'c'
+        && input.type === 'keyDown') {
+      openControlWindow(() => mainWindow);
+      return;
+    }
     const isToggle =
       (input.meta || input.control) &&
       input.alt &&
@@ -963,6 +970,8 @@ ipcMain.handle('soul:get-status', () => getSoulSnapshot());
 ipcMain.handle('soul:get-ports', () => getSoulPorts());
 // Soul auth token for the renderer's soul fetches + WS URLs (electron/soulAuth.ts).
 ipcMain.handle('soul:getToken', () => getSoulToken());
+// Dev control center window (dev builds only): electron/controlWindow.ts.
+registerControlIpc(() => mainWindow);
 // User-initiated retry from the boot-failure screen. Tears down any
 // half-started soul and runs a fresh boot episode (clears the failure
 // latch + respawn budget). Returns once the new startSoul kicks off.
