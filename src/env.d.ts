@@ -10,6 +10,8 @@ interface SoulPorts {
 interface ElectronAPI {
   /** Host OS from the main process. 'darwin' | 'win32' | 'linux'. */
   platform: string;
+  /** 'web': the character is drawn by the in-page web engine (src/webEngine); 'native': the Unreal process. */
+  renderer?: 'web' | 'native';
   minimize: () => void;
   close: () => void;
   togglePin: (pinned: boolean) => void;

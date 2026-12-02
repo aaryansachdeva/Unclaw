@@ -28,7 +28,8 @@ function rendererCsp(dev: boolean): string {
   const loopback = 'http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*';
   const directives: Record<string, string> = {
     'default-src': "'self'",
-    'script-src': `'self' 'wasm-unsafe-eval'${dev ? " 'unsafe-inline'" : ''}`,
+    // blob: only in web renderer mode: the in-page engine's audio worklet module is created as a blob URL.
+    'script-src': `'self' 'wasm-unsafe-eval'${dev ? " 'unsafe-inline'" : ''}${process.env.UNCLAW_RENDERER === 'web' ? ' blob:' : ''}`,
     'style-src': "'self' 'unsafe-inline'",
     'font-src': "'self' data:",
     'img-src': "'self' data: blob: https: http://127.0.0.1:* http://localhost:*",
@@ -80,6 +81,15 @@ export default defineConfig({
     // files) live at the project root in `public/`. Point Vite there so
     // they're reachable as `/silero_vad.onnx`, `/voice-worklet.js`, etc.
     publicDir: path.resolve(__dirname, 'public'),
+    // Web renderer mode in dev (UNCLAW_RENDERER=web): the in-page engine loads its binaries and content from this
+    // page's own origin (its worker threads must be same-origin), so the dev server forwards those paths to the
+    // UnclawWeb sandbox file server. UNCLAW_WEB_ENGINE_SERVER overrides where that server is.
+    server: process.env.UNCLAW_RENDERER === 'web' ? {
+      proxy: {
+        '/web/': process.env.UNCLAW_WEB_ENGINE_SERVER || 'http://127.0.0.1:8096',
+        '/staging/': process.env.UNCLAW_WEB_ENGINE_SERVER || 'http://127.0.0.1:8096',
+      },
+    } : undefined,
     build: {
       outDir: path.resolve(__dirname, 'dist/renderer'),
       rollupOptions: {

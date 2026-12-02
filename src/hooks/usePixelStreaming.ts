@@ -5,6 +5,8 @@ import {
   Logger,
   LogLevel,
 } from '@epicgames-ps/lib-pixelstreamingfrontend-ue5.6';
+// Web renderer mode (UNCLAW_RENDERER=web): the engine runs in this page instead, see the export at the end.
+import { useWebEngine } from '../webEngine/useWebEngine';
 
 // Silence the PS lib's verbose info/debug noise. Warnings + errors only.
 // Done at module load (not inside the hook) so it applies before the first
@@ -34,7 +36,7 @@ interface UsePixelStreamingReturn {
   waitForAck: (eventType: string, timeoutMs?: number) => Promise<boolean>;
 }
 
-export function usePixelStreaming({
+function useNativePixelStreaming({
   signalingUrl,
   retryDelay = 3000,
 }: UsePixelStreamingOptions): UsePixelStreamingReturn {
@@ -445,6 +447,10 @@ export function usePixelStreaming({
         // eslint-disable-next-line no-console
         console.log('[ps] console command sent:', cmd, '(read the result in game.launchd.log)');
       };
+      // Send any UI descriptor, e.g. the neck posture:
+      //   psUI({ type: 'posture', neckYaw: 5, neckPitch: 0, neckRoll: 0, blend: 0.6 })   (degrees, clamped to 30)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (window as any).psUI = (descriptor: object) => ps.emitUIInteraction(descriptor);
 
     }
 
@@ -924,3 +930,7 @@ export function usePixelStreaming({
     waitForAck,
   };
 }
+
+// Decided once per window (the preload's renderer flag never changes), so hook order is stable across renders.
+export const usePixelStreaming: (opts: UsePixelStreamingOptions) => UsePixelStreamingReturn =
+  window.electronAPI?.renderer === 'web' ? useWebEngine : useNativePixelStreaming;

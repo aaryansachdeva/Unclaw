@@ -28,6 +28,7 @@ import { listBasecolors, regenerateBasecolor, runH3DPhotoToCharacter, importUnre
 import { packageForListing, voiceClipPath, uploadListingFile, downloadListing } from './marketplace';
 import { getAppShellState, quitAndInstallAppUpdate } from './appShellUpdater';
 import * as directSurface from './directSurface';
+import * as webRenderer from './webRenderer';
 import * as streamLease from './streamLease';
 
 // ---- SECURITY (electron hardening): IPC sender guard -------------------
@@ -51,6 +52,10 @@ installIpcSenderGuard();
 // (decoded frames live in VideoToolbox surfaces outside this budget).
 // Must run before app ready, so module top level.
 app.commandLine.appendSwitch('force-gpu-mem-available-mb', '512');
+
+// Web renderer mode (UNCLAW_RENDERER=web): the in-page web engine replaces the Unreal process. Must run before
+// the direct-surface default below, which it turns off. See electron/webRenderer.ts.
+webRenderer.configureEarly();
 
 // Direct IOSurface display path: ON by default on macOS as of 1.1.8.
 //

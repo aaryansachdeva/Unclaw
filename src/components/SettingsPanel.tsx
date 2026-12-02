@@ -62,6 +62,10 @@ import fotonLabsUrl from '../assets/fotonlabs.png';
 import instagramUrl from '../assets/social-instagram.svg';
 import tiktokUrl from '../assets/social-tiktok.svg';
 import discordUrl from '../assets/social-discord.svg';
+import { LIVE_ENGINES, LIVE_SPEECH_AVAILABLE, setLivePrefs, useLivePrefs, useLiveStatus, type Backchannel, type LiveEngine } from '../voice/liveSpeech';
+
+// Web renderer mode: the engine runs in this page, so a graphics change applies with a reload, not an app restart.
+const WEB_RENDERER = window.electronAPI?.renderer === 'web';
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -518,6 +522,8 @@ export function SettingsPanel({ open, onClose, onSaved, voiceAgents, onAssignVoi
                         saveState={saveState}
                         validation={validation}
                         onRestart={() => {
+                          // Web renderer: the engine lives in this page, so reloading it applies the new tier.
+                          if (window.electronAPI?.renderer === 'web') { location.reload(); return; }
                           window.electronAPI?.update?.restart()
                             .catch(() => { /* main quits either way */ });
                         }}
@@ -899,9 +905,106 @@ function VoiceFacet({ draft, update, voiceAgents, onAssignVoice }: PaneContext &
           />
         )}
 
+        {LIVE_SPEECH_AVAILABLE && <LiveSpeechControls />}
         <PassthroughVoiceControls />
       </Stack>
     </Composition>
+  );
+}
+
+/** Dev, experimental: continuous voice mode through a full-duplex speech model (src/voice/liveSpeech.ts). The model
+ *  is warmed while the switch is on; the bar shows its load progress until it is ready. */
+function LiveSpeechControls() {
+  const prefs = useLivePrefs();
+  const st = useLiveStatus(true);
+  const srv = st?.server;
+  const sameEngine = srv?.engine === prefs.engine;
+  const state = !prefs.enabled ? 'off' : !st ? 'unknown' : sameEngine ? srv!.state : 'warming';
+  const progress = state === 'ready' ? 1 : state === 'warming' && sameEngine ? srv!.progress : 0;
+  const note = LIVE_ENGINES.find((e) => e.id === prefs.engine)?.note ?? '';
+  return (
+    <>
+      <FieldStack
+        label="Speech-to-speech (experimental)"
+        aside={<InlineHint>continuous voice mode only</InlineHint>}
+      >
+        <Lever
+          on={prefs.enabled}
+          onChange={(v) => setLivePrefs({ enabled: v })}
+          onLabel="On"
+          offLabel="Off"
+        />
+      </FieldStack>
+      {prefs.enabled && (
+        <>
+          <FieldStack label="Speech model" aside={<InlineHint>{note}</InlineHint>}>
+            <Dropdown
+              value={prefs.engine}
+              onChange={(v) => setLivePrefs({ engine: v as LiveEngine })}
+              options={LIVE_ENGINES.map((e) => ({ id: e.id, label: e.label }))}
+              placeholder="Choose a model"
+            />
+          </FieldStack>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <div
+              role="progressbar"
+              aria-label="Speech model warm-up"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(progress * 100)}
+              style={{ height: 4, borderRadius: 2, background: 'rgba(255, 255, 255, 0.08)', overflow: 'hidden' }}
+            >
+              <div style={{
+                height: '100%',
+                width: `${Math.max(3, Math.round(progress * 100))}%`,
+                borderRadius: 2,
+                background: state === 'error' ? 'var(--accent, #c44444)' : 'rgba(255, 255, 255, 0.72)',
+                transition: 'width 600ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1))',
+              }} />
+            </div>
+            <InlineHint>
+              {state === 'ready' ? 'Ready. Start continuous voice mode to talk.'
+                : state === 'error' ? `Could not load the model: ${srv?.error || 'see soul log'}`
+                : state === 'warming' ? `Warming up${sameEngine && srv?.stage ? `: ${srv.stage}` : ''} (${Math.round(progress * 100)}%)`
+                : 'Waiting for soul.'}
+            </InlineHint>
+          </div>
+          {prefs.engine === 'haru' && (
+            <FieldStack label="Backchannels" aside={<InlineHint>how often she says mm-hmm while you talk</InlineHint>}>
+              <Dropdown
+                value={prefs.backchannel}
+                onChange={(v) => setLivePrefs({ backchannel: v as Backchannel })}
+                options={[
+                  { id: 'low', label: 'Sparse' },
+                  { id: 'mid', label: 'Moderate' },
+                  { id: 'high', label: 'Frequent' },
+                ]}
+                placeholder="Backchannels"
+              />
+            </FieldStack>
+          )}
+          <FieldStack label="Microphone" aside={<InlineHint>Bluetooth headset mics are call quality: she understands them poorly</InlineHint>}>
+            <Dropdown
+              value={prefs.mic}
+              onChange={(v) => setLivePrefs({ mic: v })}
+              options={[
+                { id: '', label: 'Automatic (built-in mic when on Bluetooth)' },
+                ...(st?.inputs ?? []).map((d) => ({ id: d.name, label: `${d.name}${d.bluetooth ? ' (Bluetooth, call quality)' : ''}${d.default ? ', system default' : ''}` })),
+              ]}
+              placeholder="Microphone"
+            />
+          </FieldStack>
+          <FieldStack label="Headphones" aside={<InlineHint>lets you interrupt her; without them the mic pauses while she talks</InlineHint>}>
+            <Lever
+              on={prefs.headphones}
+              onChange={(v) => setLivePrefs({ headphones: v })}
+              onLabel="Yes"
+              offLabel="No"
+            />
+          </FieldStack>
+        </>
+      )}
+    </>
   );
 }
 
@@ -1053,7 +1156,7 @@ function GraphicsFacet({ draft, update, graphicsChanged }: PaneContext) {
           color: 'var(--accent)',
           letterSpacing: '0.01em',
         }}>
-          Restart Unclaw to apply.
+          {WEB_RENDERER ? 'Reload to apply (a few seconds).' : 'Restart Unclaw to apply.'}
         </div>
       )}
     </Composition>
@@ -1976,9 +2079,9 @@ function StatusChip({
         color: 'var(--text-primary)',
       }}>
         <Check size={12} strokeWidth={2} style={{ color: 'var(--accent)' }} />
-        <span>Saved. Restart Unclaw to apply.</span>
+        <span>{WEB_RENDERER ? 'Saved. Reload to apply.' : 'Saved. Restart Unclaw to apply.'}</span>
         <button type="button" onClick={onRestart} style={INLINE_ACTION_STYLE}>
-          Restart now
+          {WEB_RENDERER ? 'Reload now' : 'Restart now'}
         </button>
         <button type="button" onClick={onDismissSaved} style={{ ...INLINE_ACTION_STYLE, color: 'var(--text-secondary)' }}>
           Later

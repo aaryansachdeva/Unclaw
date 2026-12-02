@@ -37,8 +37,9 @@ import { isSetupComplete } from './setupCoordinator';
 import {
   newSoulSession, adoptExternalSoulToken, installMainFetchAuth, keysPayloadForSpawn,
   pushKeysToSoul, removeLegacyKeysFile, writeExtensionHandoff, clearExtensionHandoff,
-  installNativeHost,
+  installNativeHost, getSoulToken,
 } from './soulAuth';
+import { installSoulResultAuth } from './webRenderer';
 
 // Platform split. On Windows soul is launched via `powershell run_soul.ps1`
 // and the process tree is reaped with `taskkill /T /F` (no POSIX process
@@ -829,6 +830,7 @@ export async function startSoul(
   opts: { skipProbe?: boolean } = {},
 ): Promise<void> {
   installMainFetchAuth(() => livePorts?.http ?? null);
+  installSoulResultAuth(() => livePorts?.http ?? null, getSoulToken);   // web renderer mode only
   installNativeHost();
   alreadyReadyFired = false;
   soulIsReady = false;

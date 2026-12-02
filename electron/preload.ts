@@ -381,6 +381,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Host OS, surfaced from the main process so the renderer never has to
    *  sniff navigator.userAgent/platform. 'darwin' | 'win32' | 'linux'. */
   platform: process.platform,
+  /** 'web' when the character is drawn by the in-page web engine (UNCLAW_RENDERER=web, electron/webRenderer.ts),
+   *  'native' for the Unreal process. Fixed for the life of the window. */
+  renderer: process.env.UNCLAW_RENDERER === 'web' ? 'web' : 'native',
 
   // Window controls.
   minimize: () => ipcRenderer.send('window:minimize'),

@@ -2,7 +2,17 @@
 // Claws are the in-app currency (earn by interacting, spend to unlock
 // characters). See services/claws.ts for the server-authoritative balance.
 
+import { useCallback } from 'react';
 import clawsIconUrl from '../assets/claws.svg';
+import { driveClawsAnimation } from '../webEngine/frameAnimations';
+
+// Web renderer mode: the sparkles and the glint move on the engine's frames (webEngine/frameAnimations.ts) instead
+// of as CSS keyframes, which would make Chromium composite the window at display rate. Same motion either way.
+const ENGINE_FRAMES = window.electronAPI?.renderer === 'web';
+/** Ref that hands the element to the engine-frame driver in web mode (React 19 ref cleanup unregisters it). */
+function useEngineDriven(kind: 'sparkle' | 'glint', delay = 0) {
+  return useCallback((el: HTMLSpanElement | null) => (el && ENGINE_FRAMES ? driveClawsAnimation(el, kind, delay) : undefined), [kind, delay]);
+}
 
 // 4-point star clip path for the twinkle sparkles.
 const STAR = 'polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%)';
@@ -26,10 +36,12 @@ const SPARKLES = [
 // (2.6 s for a sparkle, 1.1 s for the glint), with the same easing per segment.
 function Sparkle({ size, top, left, s, delay }: { size: number; top: string; left: string; s: number; delay: number }) {
   const sp = Math.max(4, size * s);
+  const drive = useEngineDriven('sparkle', delay);
   return (
     <span
       aria-hidden
-      className="claws-sparkle"
+      ref={drive}
+      className={ENGINE_FRAMES ? undefined : 'claws-sparkle'}
       style={{
         position: 'absolute',
         top,
@@ -41,6 +53,7 @@ function Sparkle({ size, top, left, s, delay }: { size: number; top: string; lef
         background: 'radial-gradient(circle, #fff 0%, #ffe6cc 55%, transparent 75%)',
         clipPath: STAR,
         pointerEvents: 'none',
+        willChange: 'transform, opacity',
         animationDelay: `${delay}s`,
       }}
     />
@@ -59,6 +72,7 @@ export function ClawsIcon({
   animated?: boolean;
   style?: React.CSSProperties;
 }) {
+  const glintDrive = useEngineDriven('glint');
   if (!animated) {
     return (
       <img
@@ -127,8 +141,10 @@ export function ClawsIcon({
             widths to the left (the old start offset, two tiles back) and
             moves 4.16 widths (40% of itself), which is the old sweep. */}
         <span
-          className="claws-glint"
+          ref={glintDrive}
+          className={ENGINE_FRAMES ? undefined : 'claws-glint'}
           style={{
+            willChange: 'transform',
             position: 'absolute',
             top: 0,
             left: '-808%',

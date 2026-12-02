@@ -46,6 +46,7 @@ import { SheetKey } from './hooks/useSheet';
 import { useVoiceAgent } from './voice/useVoiceAgent';
 import { detectEcho } from './voice/echoGuard';
 import { useStreamingTranscriber } from './voice/useStreamingTranscriber';
+import { LIVE_SPEECH_AVAILABLE, getLivePrefs, liveStart, liveStop, useLivePrefs, useLiveSpeechWarmer } from './voice/liveSpeech';
 import { chatViaSoul, streamChatViaSoul, speakViaSoul, fireIdle, fetchCurrentBodyIdle, SoulBodyDirective, SoulChatAction, SoulChatChunk, SoulChatResult, announceReminderViaSoul } from './services/soulChat';
 import { CharacterSetupPanel, displayNameFromExport } from './components/CharacterSetupPanel';
 import { startPassthroughBridge } from './services/passthrough';
@@ -3137,7 +3138,31 @@ function AppMain() {
   // Toggle voice mode. Before STARTING, proactively confirm the OS mic grant so
   // we trigger the macOS prompt (or a clear notice) instead of a silent
   // getUserMedia NotAllowedError. Stopping is always allowed.
+  // Live speech-to-speech (dev, src/voice/liveSpeech.ts): with the setting on, the continuous voice button starts and
+  // stops a conversation with the speech model in soul instead of the transcribe -> chat -> TTS path.
+  const livePrefs = useLivePrefs();
+  const [liveActive, setLiveActive] = useState(false);
+  const liveActiveRef = useRef(false);
   const handleVoiceToggle = useCallback(async () => {
+    if (LIVE_SPEECH_AVAILABLE && (liveActiveRef.current || (getLivePrefs().enabled && !voice.isListening))) {
+      if (liveActiveRef.current) {
+        liveActiveRef.current = false; setLiveActive(false); void liveStop();
+        return;
+      }
+      try {
+        if ((await window.electronAPI?.mic?.request?.()) === false) {
+          showVoiceNotice('Microphone access is off, so voice mode can’t hear you.', 'mic');
+          return;
+        }
+      } catch { /* older preload: soul opens the microphone itself */ }
+      const r = await liveStart(
+        { name: persona.displayName, persona: persona.prompt, voice: personaVoices.pocket, agentId: activeAgentId ?? undefined },
+        profile?.name || 'friend',
+      );
+      if (!r) { showVoiceNotice('The speech model could not start. Is soul running?', 'generic'); return; }
+      liveActiveRef.current = true; setLiveActive(true);
+      return;
+    }
     if (!voice.isListening) {
       try {
         const ok = await window.electronAPI?.mic?.request?.();
@@ -3153,7 +3178,13 @@ function AppMain() {
       }
     }
     void voice.toggle();
-  }, [voice, showVoiceNotice]);
+  }, [voice, showVoiceNotice, persona.displayName, persona.prompt, personaVoices.pocket, activeAgentId, profile?.name]);
+  // Turning the setting off ends a live conversation.
+  useEffect(() => {
+    if (!livePrefs.enabled && liveActiveRef.current) {
+      liveActiveRef.current = false; setLiveActive(false); void liveStop();
+    }
+  }, [livePrefs.enabled]);
 
   const handleVideoCallToggle = useCallback(async () => {
     if (videoCall) {
@@ -4716,6 +4747,8 @@ function AppMain() {
   }, [authToken, addInstance, setInstanceIdentity, setInstancePersona, setInstanceWardrobe, setInstanceCommunity, switchUeToAgent]);
 
   const isConnected = connectionState === 'connected';
+  // Keeps the live speech model warm while its setting is on (soul is up once the engine is connected).
+  useLiveSpeechWarmer(isConnected);
 
   // Passthrough bridge. While in passthrough mode + connected, subscribe
   // to soul's /passthrough/ws and render every pushed speak through the
@@ -5784,14 +5817,14 @@ function AppMain() {
                     toggle: () => { void handleVideoCallToggle(); },
                   }}
                   voice={{
-                    active: voice.isListening,
+                    active: voice.isListening || liveActive,
                     // Only block STARTING voice while she's replying. It must
                     // always be possible to STOP it: in continuous mode every
                     // turn sets isSending, which used to grey the button out
                     // (0.4 opacity, not-allowed) and pulse it while the mic was
                     // still hot, so you couldn't switch voice mode off until she
                     // finished. That was the erratic behaviour.
-                    disabled: isSending && !voice.isListening,
+                    disabled: isSending && !voice.isListening && !liveActive,
                     getVadLevel: voice.getVadLevel,
                     isUserSpeaking: voice.isUserSpeaking,
                     isTranscribing: voice.isTranscribing,
@@ -5811,7 +5844,7 @@ function AppMain() {
                   // (committed + tentative) as a gray overlay, which re-rendered
                   // every committed word a second time. Unconfirmed words are no
                   // longer drawn at all.
-                  voiceActive={!passthrough && (streaming.isActive || voice.isListening)}
+                  voiceActive={!passthrough && (streaming.isActive || voice.isListening || liveActive)}
                   // The unstable transcriber tail, shown as a dim ghost after
                   // the committed text (which rides `message` via setText). The
                   // InputBar mirror renders committed once + this once, so no
