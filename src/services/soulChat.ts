@@ -519,10 +519,14 @@ export async function* streamChatViaSoul(
       body.llm_api_key = keys.llm_api_key;
     }
     // Forward whichever local provider the user picked. Soul's
-    // /chat_stream_audio admits {kokoro, supertonic, chatterbox}; the App.tsx
-    // caller restricts streaming to local providers before calling
-    // us, so anything else here is a bug upstream.
+    // /chat_stream_audio admits {kokoro, supertonic, chatterbox, elevenlabs};
+    // the App.tsx caller restricts streaming to those before calling us.
     body.tts_provider = keys.tts_provider;
+    // ElevenLabs streams too since 2026-12-02 and needs the BYOK key here,
+    // exactly like chatViaSoul (missing it failed every streamed turn).
+    if (keys.tts_provider === 'elevenlabs' && keys.elevenlabs_api_key) {
+      body.elevenlabs_api_key = keys.elevenlabs_api_key;
+    }
     // Same voice resolution as the non-streaming path (per-character by
     // default, global override when toggled). opts.voiceId already won above.
     if (!opts.voiceId) {
