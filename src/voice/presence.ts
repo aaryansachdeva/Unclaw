@@ -63,6 +63,12 @@ let usedThisTurn = new Set<PresenceCategory>();
 let cueTextFrom = 0;              // index into the partial transcript where the last cue looked
 let thinkingTimer: number | null = null;
 let inFlight = false;
+let busyUntil = 0;                // performance.now() when the clip she is saying ends (plus a breath)
+let replyEpoch = 0;               // bumps when her reply starts: a thinking clip that comes back after that is dropped
+/** UE starts a job's audio about this long after the descriptor goes out. */
+const PLAY_LEAD_MS = 150;
+/** Pause between a filler and the reply that follows it. */
+const BREATH_MS = 100;
 const recentClipText: Array<{ text: string; at: number }> = [];
 
 export function configurePresence(d: PresenceDeps): void { deps = d; }
@@ -71,6 +77,7 @@ async function play(category: PresenceCategory): Promise<boolean> {
   const id = deps?.characterId();
   if (!deps || !id || inFlight || !presenceEnabled()) return false;
   inFlight = true;
+  const epoch = replyEpoch;
   try {
     const res = await fetch(`${getSoulBaseUrl()}/presence/play`, {
       method: 'POST',
@@ -80,8 +87,11 @@ async function play(category: PresenceCategory): Promise<boolean> {
     });
     if (!res.ok) return false;        // no clips for this character: stay quiet
     const job = (await res.json()) as PresenceJob;
+    // Her reply got going while this clip was on its way: a late "hmm" would talk over it, so drop it.
+    if (category === 'thinking' && epoch !== replyEpoch) return false;
     deps.dispatch(job);
     lastSoundAt = performance.now();
+    busyUntil = lastSoundAt + PLAY_LEAD_MS + (job.duration ?? 0) * 1000 + BREATH_MS;
     if (import.meta.env.DEV) console.debug(`[presence] ${category}: ${job.response ?? ''} (${(job.duration ?? 0).toFixed(2)}s)`);
     if (job.response) {
       recentClipText.push({ text: job.response, at: Date.now() });
@@ -139,10 +149,17 @@ export function presenceArmThinking(): void {
   }, THINKING_AFTER_MS);
 }
 
-/** Her reply audio is going out: no thinking sound now. */
+/** Her reply audio is going out: no thinking sound now (and none that is still on its way). */
 export function presenceReplyStarted(): void {
   if (thinkingTimer !== null) window.clearTimeout(thinkingTimer);
   thinkingTimer = null;
+  replyEpoch += 1;
+}
+
+/** Milliseconds until the clip she is saying has finished (0 when none): her reply waits this long so a filler
+ *  ("okay, so...") is never cut off or talked over. */
+export function presenceBusyMs(): number {
+  return Math.max(0, busyUntil - performance.now());
 }
 
 /** Voice mode just turned on. */

@@ -20,7 +20,7 @@ import { BarIconButton } from './components/BarIconButton';
 import { SpokenTranscript } from './components/SpokenTranscript';
 import { speakReply, speakChunk, finishStream, clearTranscript } from './transcript/spokenTranscript';
 import { settleAfterCharacterReady, startSettleGC } from './webEngine/settleGC';
-import { configurePresence, presenceOnState, presenceOnPause, presenceArmThinking, presenceReplyStarted, presenceGreet, stripPresenceEcho } from './voice/presence';
+import { configurePresence, presenceOnState, presenceOnPause, presenceArmThinking, presenceReplyStarted, presenceBusyMs, presenceGreet, stripPresenceEcho } from './voice/presence';
 import { StreamEffects } from './components/StreamEffects';
 import { dressCharacter, type DressScope } from './wardrobe/dressCharacter';
 import { wardrobeDefaultsFor } from './wardrobe/catalog';
@@ -2200,6 +2200,8 @@ function AppMain() {
   // can reach the later-defined camera helper.
   const triggerActionCameraRef = useRef<((actionName?: string) => void) | null>(null);
   const dispatchChatResult = useCallback((result: SoulChatResult) => {
+    // A filler ("okay, so...") still playing finishes first; the reply's voice waits for it (src/voice/presence.ts).
+    const waitMs = presenceBusyMs();
     presenceReplyStarted();
     let addedTurn: Turn | null = null;
     if (result.response) {
@@ -2220,8 +2222,6 @@ function AppMain() {
             }))
         : undefined;
       addedTurn = memory.add('assistant', result.response, sources);
-      // Right-side transcript: the words appear in time with the voice.
-      speakReply(result.response, (result as { duration?: number }).duration);
       // Cache the latest response so a barge-in can pass it as
       // "what I was just saying" context to the LLM.
       lastResponseRef.current = result.response;
@@ -2235,6 +2235,9 @@ function AppMain() {
       || actionName === 'react_as_star_wars_fan'
       || actionName === 'celebrate';
 
+    const emitToUE = () => {
+    // Transcript: the words appear in time with the voice.
+    if (result.response) speakReply(result.response, (result as { duration?: number }).duration);
     if (pixelStreaming) {
       pixelStreaming.emitUIInteraction({
         EventType: 'respond_with_mood_server',
@@ -2274,6 +2277,9 @@ function AppMain() {
         dispatchBodyToUE(pixelStreaming, result.body);
       }
     }
+    };
+    if (waitMs > 0) window.setTimeout(emitToUE, waitMs);
+    else emitToUE();
 
     if (action && isReminderAction(action.name)) {
       setRefreshKey(k => k + 1);
@@ -2299,10 +2305,10 @@ function AppMain() {
     // monotonic, so a later, better estimate can still extend it, and
     // releaseAISpeaking below refuses to close early.
     const speakSec = (result as { duration?: number }).duration ?? 4;
-    holdAISpeaking(speakSec * 1000 + 300);
+    holdAISpeaking(waitMs + speakSec * 1000 + 300);
     window.setTimeout(() => {
       releaseAISpeaking();
-    }, Math.round(speakSec * 1000) + 300);
+    }, waitMs + Math.round(speakSec * 1000) + 300);
     return addedTurn;
   }, [pixelStreaming, memory, holdAISpeaking, releaseAISpeaking]);
 
@@ -2843,7 +2849,9 @@ function AppMain() {
           const now = performance.now();
           lastSeenChunkIdx = Math.max(lastSeenChunkIdx, chunk.chunk_idx);
           if (firstChunkArrivedAt === 0) {
-            firstChunkArrivedAt = now;
+            // A filler still playing finishes first: the whole sentence schedule starts after it (presence.ts).
+            firstChunkArrivedAt = now + presenceBusyMs();
+            presenceReplyStarted();
             // Open the utterance the moment the first chunk lands, before it
             // dispatches, so the plugin is already holding when chunk 0 plays.
             if (!utteranceBegun) {
@@ -2901,7 +2909,12 @@ function AppMain() {
           // timer drifts from actual playback. Once it elapses the notify
           // hook fires and the voice agent can resume.
           const gapsMs = Math.max(0, totalChunks - 1) * interChunkGapMs;
-          const speakMs = (totalDuration > 0 ? totalDuration * 1000 : 4000) + gapsMs;
+          // Measured from the schedule's start, which a filler can push past now (presence.ts).
+          const speakMs = Math.max(
+            (totalDuration > 0 ? totalDuration * 1000 : 4000) + gapsMs,
+            (firstChunkArrivedAt > 0 ? firstChunkArrivedAt - performance.now() : 0)
+              + (totalDuration > 0 ? totalDuration * 1000 : 4000) + gapsMs,
+          );
           // Floor only. Each dispatched chunk already pushed the gate past
           // its own audio, so if this cumulative estimate is short (the
           // 4000 fallback on a long reply, the case that leaked the whole
