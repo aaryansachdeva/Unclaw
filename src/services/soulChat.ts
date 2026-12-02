@@ -477,6 +477,8 @@ export interface SoulChatChunk extends SoulChatResult {
    *  no audio/frames — just the cumulative timing summary. */
   chunk_idx: number;
   is_final: boolean;
+  /** The silent pre-speech expression beat: audio time but no words. */
+  beat?: boolean;
   /** Where this chunk begins relative to the start of the full reply.
    *  The renderer adds firstChunkArrivedAt to compute wall-clock dispatch
    *  time. */

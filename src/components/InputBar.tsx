@@ -10,6 +10,7 @@
 import {
   forwardRef,
   KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -165,6 +166,8 @@ interface InputBarProps {
   /** Toggle the chat-history side pane. Pane lives in App.tsx; the
    *  input bar just exposes the affordance. */
   onToggleChatPane?: () => void;
+  /** Character controls (wardrobe, camera framing) shown after the chat-history toggle. */
+  leadingControls?: ReactNode;
   /** When true, the input is locked with a "coming soon" placeholder
    *  message in place of the cycling prompts. Used for personas that
    *  aren't ready yet (Mark today). The persona-switcher chevrons stay
@@ -255,6 +258,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   canAttachImages = false,
   chatPaneOpen = false,
   onToggleChatPane,
+  leadingControls,
   comingSoon = false,
   comingSoonMessage = 'Coming soon',
   placeholderOverride,
@@ -1325,6 +1329,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               )}
             </button>
           )}
+          {leadingControls}
 
           {/* Spacer; while a reminder template is in the box it carries the
               quiet next-step caption ("Tab next · Esc cancel"). */}

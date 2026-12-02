@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Check, AlertTriangle, Newspaper } from 'lucide-react';
+import { X, Check, AlertTriangle, Newspaper, Shirt } from 'lucide-react';
 import { Titlebar } from './components/Titlebar';
 import { StreamView } from './components/StreamView';
 import { Greeting, GREETING_TOP } from './components/Greeting';
@@ -9,7 +9,6 @@ import { InputBar, type InputBarHandle } from './components/InputBar';
 import { readArticle, type ArticleRead, type NewsArticle } from './services/news';
 import { ChatPane, ChatPaneEdgeTab } from './components/ChatPane';
 import { useChatSessions, chatMemoryKey } from './hooks/useChatSessions';
-import { WidgetRail } from './components/WidgetRail';
 // Shared color/lighting constants live in CustomizationOverlay; the unified
 // customization surface itself is CustomWardrobe (drives every character now).
 import { ACCENT_COLORS, BG_COLORS, BG_GLOW_DEFAULT, LIGHT_INTENSITY_DEFAULT, CLOTHING_COLORS, hairPresetFor } from './components/CustomizationOverlay';
@@ -17,6 +16,9 @@ import { CustomWardrobe } from './components/CustomWardrobe';
 import { IDENTITY_HOSTS } from './wardrobe/catalog';
 import { CUSTOM_CHARACTERS_ENABLED } from './features';
 import { CameraModeToggle } from './components/CameraModeToggle';
+import { BarIconButton } from './components/BarIconButton';
+import { SpokenTranscript } from './components/SpokenTranscript';
+import { speakReply, speakChunk, finishStream, clearTranscript } from './transcript/spokenTranscript';
 import { StreamEffects } from './components/StreamEffects';
 import { dressCharacter, type DressScope } from './wardrobe/dressCharacter';
 import { wardrobeDefaultsFor } from './wardrobe/catalog';
@@ -2082,6 +2084,7 @@ function AppMain() {
   const forceReleaseAISpeaking = useCallback(() => {
     isAISpeakingRef.current = false;
     aiSpeakingUntilRef.current = 0;
+    clearTranscript();   // the rest of the reply is not going to be spoken
   }, []);
 
   // Forward declaration for cross-references between voice and chat.
@@ -2214,6 +2217,8 @@ function AppMain() {
             }))
         : undefined;
       addedTurn = memory.add('assistant', result.response, sources);
+      // Right-side transcript: the words appear in time with the voice.
+      speakReply(result.response, (result as { duration?: number }).duration);
       // Cache the latest response so a barge-in can pass it as
       // "what I was just saying" context to the LLM.
       lastResponseRef.current = result.response;
@@ -2319,6 +2324,8 @@ function AppMain() {
     if (typeof chunk.duration === 'number' && chunk.duration > 0) {
       holdAISpeaking(chunk.duration * 1000 + 300);
     }
+    // Right-side transcript: this chunk's words appear as it plays (the silent expression beat has none).
+    if (!chunk.beat) speakChunk(chunk.response, chunk.duration);
     pixelStreaming.emitUIInteraction({
       EventType: 'respond_with_mood_server',
       JobId: chunk.id,
@@ -2667,6 +2674,7 @@ function AppMain() {
 
     setIsSending(true);
     isAISpeakingRef.current = true;
+    clearTranscript();   // a new turn: the previous reply's transcript goes
 
     // Record the user turn, with any staged screenshots so the chat
     // pane renders them in-bubble. Image-only sends (no text) still
@@ -2857,7 +2865,7 @@ function AppMain() {
             // Final chunk just shipped — close the utterance right behind it. The
             // ordered data channel guarantees UE sees endUtterance after this
             // chunk's PlayWithAudio, so it winds down on real drain, never mid-reply.
-            if (chunk.chunk_idx === finalChunkIdx) endUtteranceOnce();
+            if (chunk.chunk_idx === finalChunkIdx) { endUtteranceOnce(); finishStream(); }
           }, delay);
           pendingChunkTimeoutsRef.current.add(tid);
         }
@@ -2898,6 +2906,7 @@ function AppMain() {
             // utterance already. This covers a missing is_final / dropped final
             // chunk so the plugin never holds the speaking pose. Idempotent.
             endUtteranceOnce();
+            finishStream();
             releaseAISpeaking();
           }, Math.round(speakMs));
           pendingChunkTimeoutsRef.current.add(timerId);
@@ -5768,6 +5777,16 @@ function AppMain() {
               Hidden during the wizard since the wizard occupies this
               same anchor. Gated on profile so it doesn't flash before
               the first profile fetch resolves. */}
+          {/* Her current reply, written out on the right as she says it; only while the chat pane is closed
+              (the pane holds the whole conversation). Sits just above the input bar. */}
+          {profile !== undefined && !wizardMode && !setupActive && (
+            <SpokenTranscript
+              turns={memory.turns}
+              show={!chatPaneOpen && isConnected && !customizationActive}
+              bottom={16 + barHeight + 18}
+              right={32}
+            />
+          )}
           {profile !== undefined && !wizardMode && !setupActive && (
             <motion.div
               initial={{ opacity: 0, y: 6 }}
@@ -5782,24 +5801,6 @@ function AppMain() {
                 pointerEvents: 'none',
               }}
             >
-              {/* Camera framing toggle, floats just above the input bar.
-                  Only while a stream is up and not in customization (which owns
-                  its own full-figure framing). */}
-              {isConnected && !customizationActive && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, marginBottom: 8, pointerEvents: 'auto' }}>
-                  {/* Character controls, right-aligned: wardrobe beside the
-                      framing toggle. The whole left side above the bar stays
-                      clear for the glance column (2026-09-15). */}
-                  {onboardingComplete && (
-                    <WidgetRail
-                      activeWidget={activeWidget}
-                      onToggle={handleToggleWidget}
-                      triggerRefs={triggerRefs}
-                    />
-                  )}
-                  <CameraModeToggle mode={cameraMode} onChange={setCameraMode} />
-                </div>
-              )}
               <div ref={barBoxRef} style={{ pointerEvents: 'auto' }}>
                 <InputBar
                   ref={inputBarRef}
@@ -5879,6 +5880,24 @@ function AppMain() {
                   canAttachImages={canAttachImages}
                   chatPaneOpen={chatPaneOpen}
                   onToggleChatPane={() => setChatPaneOpen((o) => !o)}
+                  leadingControls={isConnected && !customizationActive ? (
+                    <>
+                      {/* Character controls, in the bar since 2026-12-02 (they used to float over her
+                          shoulder): wardrobe, then camera framing. */}
+                      {onboardingComplete && (
+                        <BarIconButton
+                          ref={triggerRefs.wardrobe}
+                          label="Customization"
+                          active={activeWidget === 'wardrobe'}
+                          onClick={() => handleToggleWidget('wardrobe')}
+                          sheetTrigger
+                        >
+                          <Shirt size={18} strokeWidth={2} />
+                        </BarIconButton>
+                      )}
+                      <CameraModeToggle mode={cameraMode} onChange={setCameraMode} variant="bar" />
+                    </>
+                  ) : null}
                 />
               </div>
 

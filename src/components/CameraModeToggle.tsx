@@ -11,6 +11,7 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { User, Contact, PersonStanding, type LucideIcon } from 'lucide-react';
 import { CAMERA_MODES, type CameraMode } from '../wardrobe/camera';
+import { BarIconButton } from './BarIconButton';
 
 const MODE_META: Record<CameraMode, { icon: LucideIcon; label: string }> = {
   default: { icon: User,           label: 'Default' }, // head & shoulders
@@ -18,12 +19,37 @@ const MODE_META: Record<CameraMode, { icon: LucideIcon; label: string }> = {
   full:    { icon: PersonStanding, label: 'Full' },    // whole figure
 };
 
-export function CameraModeToggle({ mode, onChange }: {
+export function CameraModeToggle({ mode, onChange, variant = 'float' }: {
   mode: CameraMode;
   onChange: (m: CameraMode) => void;
+  /** 'bar': the input bar's quiet 32 px button (where it lives since 2026-12-02); 'float': the old shoulder disc. */
+  variant?: 'float' | 'bar';
 }) {
   const next = CAMERA_MODES[(CAMERA_MODES.indexOf(mode) + 1) % CAMERA_MODES.length];
   const { icon: Icon, label } = MODE_META[next];
+
+  const icon = (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.span
+        key={next}
+        initial={{ opacity: 0, scale: 0.6, y: 3 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.6, y: -3 }}
+        transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+        style={{ display: 'inline-flex' }}
+      >
+        <Icon size={variant === 'bar' ? 18 : 17} strokeWidth={2} />
+      </motion.span>
+    </AnimatePresence>
+  );
+
+  if (variant === 'bar') {
+    return (
+      <BarIconButton label={`Switch to ${label} shot`} onClick={() => onChange(next)}>
+        {icon}
+      </BarIconButton>
+    );
+  }
 
   return (
     <motion.button
@@ -63,18 +89,7 @@ export function CameraModeToggle({ mode, onChange }: {
         e.currentTarget.style.filter = 'drop-shadow(0 1px 2px rgba(0,0,0,0.55))';
       }}
     >
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.span
-          key={next}
-          initial={{ opacity: 0, scale: 0.6, y: 3 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.6, y: -3 }}
-          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-          style={{ display: 'inline-flex' }}
-        >
-          <Icon size={17} strokeWidth={2} />
-        </motion.span>
-      </AnimatePresence>
+      {icon}
     </motion.button>
   );
 }
