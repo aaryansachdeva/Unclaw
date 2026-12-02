@@ -3,12 +3,25 @@ import { getSoulBaseUrl, initSoulBase, soulAuthHeaders } from '../services/soulB
 
 export interface HeadKey { t: number; yaw: number; pitch: number; roll: number }
 export interface HeadTrack { fps: number; yaw: number[]; pitch: number[]; roll: number[] }
-export interface PoseTuning { intensity?: number; head?: { yaw?: number; pitch?: number; roll?: number } }
-export interface GestureTuning { intensity?: number; speed?: number; head?: HeadKey[]; head_track?: HeadTrack | null }
+export type Gains = Record<string, number>;
+export interface PoseTuning { intensity?: number; head?: { yaw?: number; pitch?: number; roll?: number }; channels?: Gains }
+export interface GestureTuning {
+  intensity?: number; speed?: number; head?: HeadKey[]; head_track?: HeadTrack | null;
+  trim?: [number, number]; channels?: Gains; smooth?: number;
+}
+export interface TakeTuning { trim?: [number, number]; channels?: Gains; smooth?: number }
+/** Speech-time mouth mixing (soul _combine / _scale_expression_speech_mouth). */
+export interface SpeechMix {
+  mode?: 'additive' | 'blend' | 'split' | 'replace';
+  jaw?: number; lips?: number;                 // blend: share of the expression on jaw / lips
+  mouth_mix?: number; lip_mix?: number; jaw_mix?: number; surprise_jaw?: number;   // additive / split tiers
+}
 export interface Tuning {
   version?: number;
   poses?: Record<string, PoseTuning>;
   gestures?: Record<string, GestureTuning>;
+  takes?: Record<string, TakeTuning>;
+  speech?: SpeechMix;
   /** How raw take head rotation maps onto the rig: per-axis sign and a gain (defaults 1). */
   take_head?: { gain?: number; sign?: [number, number, number] };
 }
@@ -16,8 +29,8 @@ export interface Catalog {
   fps: number;
   channels: string[];
   poses: { name: string; group: 'emotion' | 'accent'; top: [string, number][]; take?: string }[];
-  gestures: { name: string; seconds: number; take?: string }[];
-  takes: { name: string; label: string; seconds: number; head_range_deg: [number, number, number] }[];
+  gestures: { name: string; seconds: number; take?: string; auto_trim: [number, number]; env: number[] }[];
+  takes: { name: string; label: string; seconds: number; head_range_deg: [number, number, number]; auto_trim: [number, number]; env: number[] }[];
   body: Record<'doIdle' | 'doTalking' | 'doAction' | 'doGesture', string[]>;
   tuning: Tuning;
   tuning_path: string;
@@ -27,7 +40,7 @@ export interface Plot { fps: number; channels: Record<string, number[]> }
 export interface ClipSpec {
   kind: 'pose' | 'gesture' | 'take' | 'custom';
   name?: string;
-  tuning?: PoseTuning | GestureTuning;
+  tuning?: PoseTuning | GestureTuning | TakeTuning;
   hold_s?: number;
   ease_s?: number;
   mirror?: boolean;
@@ -56,13 +69,20 @@ export async function soul<T>(path: string, method: 'GET' | 'POST' | 'PUT' = 'GE
 }
 
 export const getCatalog = () => soul<Catalog>('/dev/catalog');
-export const playClip = (spec: ClipSpec) => soul<{ id?: string; duration: number; plot: Plot }>('/dev/face/play', 'POST', spec);
+export interface PlayResult { id?: string; duration: number; plot: Plot; base_peaks?: Record<string, number> }
+export const playClip = (spec: ClipSpec) => soul<PlayResult>('/dev/face/play', 'POST', spec);
 export const faceNeutral = () => soul<{ ok: boolean }>('/dev/face/neutral', 'POST');
 export const saveTuning = (t: Tuning) => soul<{ ok: boolean; path: string }>('/dev/tuning', 'PUT', t);
+export const saveSpeech = (sp: SpeechMix) => soul<{ ok: boolean; speech: SpeechMix }>('/dev/speech', 'PUT', sp);
 export const setHold = (on: boolean, keepalive = false) => soul<{ hold: boolean }>('/dev/hold', 'POST', { on }, keepalive);
 export const takeHead = (gesture: string, gain: number, sign: number[]) =>
   soul<{ take: string; window: [number, number]; head_track: HeadTrack; range_deg: [number, number, number] }>(
     `/dev/gesture/${encodeURIComponent(gesture)}/take_head?gain=${gain}&sign=${sign.join(',')}`);
+
+/** Talk test: the main window speaks `text` with `mood` through the normal speech path. */
+export function talk(text: string, mood?: string): void {
+  window.electronAPI?.control?.sendUE({ __control: 'speak', text, mood });
+}
 
 /** A UI descriptor for the character (body clips, neck posture), sent through the main window's connection. */
 export function sendUE(descriptor: Record<string, unknown>): void {

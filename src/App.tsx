@@ -4844,6 +4844,15 @@ function AppMain() {
   useEffect(() => {
     if (!import.meta.env.DEV || !pixelStreaming) return undefined;
     return window.electronAPI?.control?.onUE((d) => {
+      // Talk test: speak a line with a mood through the normal speech path (TTS + lipsync + expression).
+      if (d.__control === 'speak' && typeof d.text === 'string' && d.text.trim()) {
+        void speakViaSoul(d.text.trim().slice(0, 600), {
+          mood: typeof d.mood === 'string' ? d.mood : undefined,
+          voices: personaVoicesRef.current,
+        }).then((r) => dispatchChatResultRef.current(r)).catch((e) => console.warn('[control] talk test failed', e));
+        return;
+      }
+      if (d.__control) return;
       pixelStreaming.emitUIInteraction({ ...d, Timestamp: new Date().toISOString() });
     });
   }, [pixelStreaming]);

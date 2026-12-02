@@ -7,7 +7,7 @@ import { evalKeys, evalTrack, type HeadKey, type HeadTrack } from './api';
 
 export const AXES = ['yaw', 'pitch', 'roll'] as const;
 export type Axis = typeof AXES[number];
-export const AXIS_COLOR: Record<Axis, string> = { yaw: '#6aa9ff', pitch: '#7ad59a', roll: '#f0b45a' };
+export const AXIS_COLOR: Record<Axis, string> = { yaw: '#8fa6c9', pitch: '#9cbf9a', roll: '#d1b48a' };   // desaturated data colours
 
 const H = 210, PAD_L = 34, PAD_R = 10, PAD_T = 10, PAD_B = 22;
 
@@ -128,7 +128,7 @@ export function HeadTrackEditor({ keys, track, duration, range, playhead, onChan
             <span className="cc-dot" style={{ background: AXIS_COLOR[a] }} />{a}
           </button>
         ))}
-        <span className="cc-hint">click: add key on {axis} · drag: move · double-click: delete · dashed: from the capture take</span>
+        <span className="cc-hint">Click to add a key on {axis}, drag to move, double-click to delete. Dashed: the captured motion.</span>
       </div>
       <canvas ref={ref} style={{ width: W, height: H }} className="cc-canvas"
         onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onMouseLeave={onUp} onDoubleClick={onDouble} />
