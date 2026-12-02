@@ -142,9 +142,9 @@ export function SpokenTranscript({ turns, show, top, bottom, left, status = [] }
                 <p
                   key={b.key}
                   style={{
-                    margin: bi === 0 ? 0 : '10px 0 0',
-                    fontSize: b.role === 'user' ? 12.5 : 14,
-                    lineHeight: b.role === 'user' ? '18px' : '20px',
+                    margin: bi === 0 ? 0 : '8px 0 0',
+                    fontSize: b.role === 'user' ? 11.5 : 12.5,
+                    lineHeight: b.role === 'user' ? '16px' : '18px',
                     fontWeight: 500,
                     letterSpacing: '0.005em',
                     color: b.role === 'user' ? 'var(--text-secondary)' : 'var(--text-primary)',
@@ -176,7 +176,7 @@ export function SpokenTranscript({ turns, show, top, bottom, left, status = [] }
                       return (
                         <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 8, opacity: newest ? 0.95 : 0.42, transition: `opacity 0.4s ${EASE}` }}>
                           {newest && <PulseGrid size={14} />}
-                          <span style={{ fontSize: 13, fontWeight: 500, fontStyle: 'italic', letterSpacing: '0.01em', color: 'var(--text-secondary)' }}>
+                          <span style={{ fontSize: 12, fontWeight: 500, fontStyle: 'italic', letterSpacing: '0.01em', color: 'var(--text-secondary)' }}>
                             {s.text}
                           </span>
                         </div>
