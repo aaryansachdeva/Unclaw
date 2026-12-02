@@ -2089,6 +2089,12 @@ function AppMain() {
     presenceReplyStarted();   // and no thinking sound for it either
   }, []);
 
+  /** How long until what she is saying now (a filler, the small model's "let me check", a narration, a streamed
+   *  sentence) has finished: the next reply in the same turn waits this long instead of cutting her off mid-sentence.
+   *  A new turn from the user resets the deadline first (forceReleaseAISpeaking at send), so that still interrupts. */
+  const speechWaitMs = useCallback(
+    () => Math.max(presenceBusyMs(), aiSpeakingUntilRef.current - performance.now(), 0), []);
+
   // Forward declaration for cross-references between voice and chat.
   const notifyAIFinishedRef = useRef<() => void>(() => {});
 
@@ -2200,8 +2206,9 @@ function AppMain() {
   // can reach the later-defined camera helper.
   const triggerActionCameraRef = useRef<((actionName?: string) => void) | null>(null);
   const dispatchChatResult = useCallback((result: SoulChatResult) => {
-    // A filler ("okay, so...") still playing finishes first; the reply's voice waits for it (src/voice/presence.ts).
-    const waitMs = presenceBusyMs();
+    // Whatever she is saying finishes first (a filler, the small model's line, a narration); this reply's voice waits.
+    const waitMs = speechWaitMs();
+    if (import.meta.env.DEV && waitMs > 0) console.debug(`[speech] reply waits ${Math.round(waitMs)} ms for her current line`);
     presenceReplyStarted();
     let addedTurn: Turn | null = null;
     if (result.response) {
@@ -2849,8 +2856,8 @@ function AppMain() {
           const now = performance.now();
           lastSeenChunkIdx = Math.max(lastSeenChunkIdx, chunk.chunk_idx);
           if (firstChunkArrivedAt === 0) {
-            // A filler still playing finishes first: the whole sentence schedule starts after it (presence.ts).
-            firstChunkArrivedAt = now + presenceBusyMs();
+            // Whatever she is still saying finishes first: the sentence schedule starts after it.
+            firstChunkArrivedAt = now + speechWaitMs();
             presenceReplyStarted();
             // Open the utterance the moment the first chunk lands, before it
             // dispatches, so the plugin is already holding when chunk 0 plays.
