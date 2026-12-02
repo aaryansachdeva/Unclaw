@@ -1,4 +1,4 @@
-// The conversation, written out on the right of the stage while the chat pane is closed. Her newest reply appears
+// The conversation, written out down the left of the stage (under the greeting) while the chat pane is closed. Her newest reply appears
 // word by word as she says it (timing from transcript/spokenTranscript); everything before it stays above, drifting
 // up and blurring out towards the top. It floats on the stream with no surface of its own (text-shadow only, the
 // "text-shadow over backdrop" principle) and takes no pointer events: the chat pane is the place to read and scroll.
@@ -20,11 +20,13 @@ const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)';
 
 const split = (t: string) => t.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
 
-export function SpokenTranscript({ turns, show, bottom, right }: {
+export function SpokenTranscript({ turns, show, top, bottom, left }: {
   turns: Turn[];
   show: boolean;
+  /** The column spans top to bottom (px in the stage): below the greeting, above the input bar. */
+  top: number;
   bottom: number;
-  right: number;
+  left: number;
 }) {
   const live = useSyncExternalStore(subscribeTranscript, getTranscript);
   const reduce = useReducedMotion() ?? false;
@@ -101,10 +103,10 @@ export function SpokenTranscript({ turns, show, bottom, right }: {
           transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
           style={{
             position: 'absolute',
-            right,
+            left,
+            top,
             bottom,
             width: 'min(34%, 380px)',
-            height: 'min(40vh, 340px)',
             zIndex: 29,
             pointerEvents: 'none',
           }}

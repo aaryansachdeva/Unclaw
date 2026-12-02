@@ -10,7 +10,7 @@
 // in the expanded list show the place and details saved with it. Alerts
 // and the spoken reminder live in hooks/useReminderAlerts.
 
-import { forwardRef, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { forwardRef, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { motion, AnimatePresence, useReducedMotion, type DragControls } from 'framer-motion';
 import { Plus, Check, X, ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -324,7 +324,8 @@ function GhostButton({ children, onClick, icon }: { children: ReactNode; onClick
       data-sheet-trigger
       onClick={onClick}
       style={{
-        display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left',
+        display: 'flex', alignItems: 'center', gap: 8, width: '100%',
+        justifyContent: 'var(--glance-justify, flex-start)', textAlign: 'var(--glance-align, left)' as CSSProperties['textAlign'],
         padding: '4px 8px 5px', borderRadius: 8,
         background: 'transparent', border: 'none',
         fontFamily: 'inherit', fontSize: 'calc(12.5px * var(--glance-text, 1))', fontWeight: 500,
@@ -390,8 +391,8 @@ function ReminderRow({
         aria-label={onOpen ? `Open reminders (${reminder.title})` : reminder.title}
         style={{
           flex: 1, minWidth: 0,
-          display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1,
-          textAlign: 'left', padding: 0,
+          display: 'flex', flexDirection: 'column', alignItems: 'var(--glance-items, flex-start)', gap: 1,
+          textAlign: 'var(--glance-align, left)' as CSSProperties['textAlign'], padding: 0,
           background: 'transparent', border: 'none',
           fontFamily: 'inherit', cursor: onOpen ? 'pointer' : 'default',
           color: 'var(--text-primary)',

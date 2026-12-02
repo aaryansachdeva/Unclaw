@@ -27,7 +27,7 @@
 // The stock watchlist and the weather places are edited inside their
 // expanded glances and saved with the account (user settings `glance`).
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { motion, AnimatePresence, LayoutGroup, Reorder, useDragControls, useReducedMotion } from 'framer-motion';
 import { Plus, SlidersHorizontal, Check } from 'lucide-react';
 
@@ -56,12 +56,16 @@ import { useGlanceType } from '../../hooks/useGlanceScale';
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 export const GLANCE_COLUMN_LEFT = 22;
 export const GLANCE_COLUMN_WIDTH = 240;
+/** Right-side column inset: clears the chat pane's 52 px edge tab (ChatPaneEdgeTab). */
+export const GLANCE_COLUMN_RIGHT = 52;
 /** Room kept clear at the bottom for the character controls and the input bar. */
 const BOTTOM_CLEARANCE = 146;
 
 interface Props {
   /** Top edge (px in the stage's box); App derives it from the greeting's height. */
   top: number;
+  /** Which edge of the stage the column hugs (right since 2026-12-02; the chat transcript took the left). */
+  side?: 'left' | 'right';
   /** null hides every widget glance (before onboarding). */
   reminders: Reminder[] | null;
   onCompleteReminder: (id: string) => void;
@@ -90,7 +94,7 @@ interface Props {
 }
 
 export function GlanceColumn({
-  top, reminders, onCompleteReminder, onRemindersChanged, activeWidget, onOpen, onClose, refreshKey, faded = false,
+  top, side = 'left', reminders, onCompleteReminder, onRemindersChanged, activeWidget, onOpen, onClose, refreshKey, faded = false,
   glance, onGlanceChange, onSummarizeArticle, onAddReminder,
   customWidgets = [], onCustomWidgetsChanged,
 }: Props) {
@@ -235,10 +239,20 @@ export function GlanceColumn({
       style={{
         position: 'absolute',
         top,
-        left: GLANCE_COLUMN_LEFT,
+        ...(side === 'right' ? { right: GLANCE_COLUMN_RIGHT } : { left: GLANCE_COLUMN_LEFT }),
         width: GLANCE_COLUMN_WIDTH * type.text,
         ['--glance-text' as string]: type.text,
         ['--glance-label' as string]: type.label,
+        // Right side: every row and header hugs the right edge (GlanceSection reads these), text right-aligned.
+        ...(side === 'right' ? {
+          ['--glance-justify' as string]: 'flex-end',
+          ['--glance-align' as string]: 'right',
+          ['--glance-items' as string]: 'flex-end',
+          ['--glance-header-dir' as string]: 'row-reverse',
+          ['--glance-pad-l' as string]: '4px',
+          ['--glance-pad-r' as string]: '8px',
+          textAlign: 'right',
+        } : {}),
         maxWidth: 'calc(100% - 44px)',
         maxHeight: `calc(100% - ${top + BOTTOM_CLEARANCE}px)`,
         overflowY: 'auto',
@@ -248,8 +262,8 @@ export function GlanceColumn({
         WebkitMaskImage: 'linear-gradient(to bottom, #000 calc(100% - 28px), transparent)',
         maskImage: 'linear-gradient(to bottom, #000 calc(100% - 28px), transparent)',
         paddingBottom: 28,
-        paddingLeft: 8,
-        marginLeft: -8,
+        // Room for row hover surfaces that bleed 8 px past the text edge.
+        ...(side === 'right' ? { paddingRight: 8, marginRight: -8 } : { paddingLeft: 8, marginLeft: -8 }),
         zIndex: 20,
         pointerEvents: faded ? 'none' : 'auto',
         opacity: faded ? 0 : 1,
@@ -295,7 +309,7 @@ export function GlanceColumn({
                 }}
                 exit={reduce ? { opacity: 0 } : { opacity: 0, y: -6, transition: { duration: 0.15, ease: EASE_OUT_EXPO } }}
                 transition={{ layout: { duration: 0.32, ease: EASE_OUT_EXPO } }}
-                style={{ marginTop: i === 0 ? 0 : 'calc(26px * var(--glance-text, 1))', marginLeft: -8 }}
+                style={{ marginTop: i === 0 ? 0 : 'calc(26px * var(--glance-text, 1))', ...(side === 'right' ? { marginRight: -8 } : { marginLeft: -8 }) }}
               >
                 {nodeFor(key)}
               </motion.div>
@@ -310,7 +324,7 @@ export function GlanceColumn({
         <motion.div
           layout={reduce ? false : 'position'}
           initial={false}
-          style={{ marginTop: editing ? 10 : 14, marginLeft: -8 }}
+          style={{ marginTop: editing ? 10 : 14, ...(side === 'right' ? { marginRight: -8 } : { marginLeft: -8 }) }}
         >
           <AnimatePresence initial={false}>
             {editing && hidden.length > 0 && (
@@ -393,7 +407,9 @@ function FootButton({
       data-sheet-trigger
       onClick={onClick}
       style={{
-        display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left',
+        display: 'flex', alignItems: 'center', gap: 8, width: '100%',
+        justifyContent: 'var(--glance-justify, flex-start)',
+        textAlign: 'var(--glance-align, left)' as CSSProperties['textAlign'],
         padding: '4px 8px 5px', borderRadius: 8,
         background: 'transparent', border: 'none',
         fontFamily: 'inherit', fontSize: 'calc(12.5px * var(--glance-text, 1))', fontWeight: 500,

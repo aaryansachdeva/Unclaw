@@ -5532,7 +5532,8 @@ function AppMain() {
           of the room, not a widget competing with the sheet. */}
       {!setupActive && (
       <GlanceColumn
-        top={GREETING_TOP + greetingHeight + 28}
+        side="right"
+        top={GREETING_TOP}
         reminders={onboardingComplete ? reminders : null}
         onCompleteReminder={(id) => {
           // Optimistic: the row already ticked itself; drop it from the
@@ -5783,8 +5784,13 @@ function AppMain() {
             <SpokenTranscript
               turns={memory.turns}
               show={!chatPaneOpen && isConnected && !customizationActive}
-              bottom={16 + barHeight + 18}
-              right={32}
+              top={GREETING_TOP + greetingHeight + 28}
+              // Above the input bar, and above the escalation status lines and staged screenshots that share
+              // this bottom-left corner while they are up.
+              bottom={Math.max(16 + barHeight + 18,
+                (!chatPaneOpen && escalating && statusHistory.length ? (attachedImages.length > 0 ? 220 : 122) + statusHistory.length * 24 + 8 : 0),
+                (attachedImages.length > 0 ? 220 : 0))}
+              left={30}
             />
           )}
           {profile !== undefined && !wizardMode && !setupActive && (

@@ -8,7 +8,7 @@
 // account in user settings (glance.places). The detected place is always
 // labelled "Current location", with the city soul resolved as its detail.
 
-import { forwardRef, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { motion, AnimatePresence, type DragControls } from 'framer-motion';
 import { Cloud, Sun, CloudRain, Snowflake, Zap, CloudFog, LocateFixed, type LucideIcon } from 'lucide-react';
 
@@ -345,9 +345,9 @@ function PlaceRow({
         aria-label={`Show the weather for ${name}`}
         style={{
           flex: 1, minWidth: 0,
-          display: 'flex', alignItems: 'center', gap: 10,
+          display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'var(--glance-justify, flex-start)',
           padding: 0, background: 'transparent', border: 'none',
-          fontFamily: 'inherit', textAlign: 'left', cursor: 'pointer',
+          fontFamily: 'inherit', textAlign: 'var(--glance-align, left)' as CSSProperties['textAlign'], cursor: 'pointer',
           color: selected ? 'var(--text-primary)' : 'var(--text-secondary)',
           opacity: selected ? 1 : 0.62,
           transition: 'color 0.15s var(--ease-out-quart), opacity 0.15s var(--ease-out-quart)',

@@ -10,7 +10,7 @@
 // glance rows to the panel: 120 ms out, 280 ms in, ease-out-expo. Exits
 // are faster than entrances on purpose.
 
-import { forwardRef, type ReactNode } from 'react';
+import { forwardRef, type CSSProperties, type ReactNode } from 'react';
 import { motion, AnimatePresence, useReducedMotion, type DragControls } from 'framer-motion';
 import { Maximize2, Minimize2, GripVertical, X } from 'lucide-react';
 
@@ -20,6 +20,9 @@ export const GLANCE_ROW_STYLE = {
   display: 'flex',
   alignItems: 'center',
   gap: 10,
+  // The column sets these when it sits on the right (GlanceColumn side="right"): rows hug the right edge, reading
+  // order unchanged.
+  justifyContent: 'var(--glance-justify, flex-start)',
   padding: '3px 8px',
   borderRadius: 8,
   background: 'transparent',
@@ -79,7 +82,14 @@ export const GlanceSection = forwardRef<HTMLDivElement, Props>(function GlanceSe
   const Icon = open ? Minimize2 : Maximize2;
   return (
     <div ref={ref}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: editing ? '4px 4px 4px 4px' : '0 4px 3px 8px' }}>
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 4,
+        // On the right the label sits on the edge with its + and expand icons to its left (row-reverse already
+        // starts from the right edge, so no justify needed).
+        flexDirection: 'var(--glance-header-dir, row)' as CSSProperties['flexDirection'],
+        // Logical sides so the header's inner gap mirrors with the column (8 px on the edge the text hugs).
+        ...(editing ? { padding: 4 } : { paddingTop: 0, paddingBottom: 3, paddingLeft: 'var(--glance-pad-l, 8px)', paddingRight: 'var(--glance-pad-r, 4px)' }),
+      }}>
         {editing && (
           /* Drag handle: the only thing that starts a reorder, so the rest
              of the header stays a plain header. */
@@ -210,7 +220,7 @@ export function GlanceRow({
         ...GLANCE_ROW_STYLE,
         alignItems: align,
         width: '100%',
-        textAlign: 'left',
+        textAlign: 'var(--glance-align, left)' as CSSProperties['textAlign'],
         border: 'none',
         fontFamily: 'inherit',
         color: 'var(--text-primary)',
