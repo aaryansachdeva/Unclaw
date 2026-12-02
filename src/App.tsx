@@ -19,6 +19,7 @@ import { CameraModeToggle } from './components/CameraModeToggle';
 import { BarIconButton } from './components/BarIconButton';
 import { SpokenTranscript } from './components/SpokenTranscript';
 import { speakReply, speakChunk, finishStream, clearTranscript } from './transcript/spokenTranscript';
+import { settleAfterCharacterReady, startSettleGC } from './webEngine/settleGC';
 import { configurePresence, presenceOnState, presenceOnPause, presenceArmThinking, presenceReplyStarted, presenceGreet, stripPresenceEcho } from './voice/presence';
 import { StreamEffects } from './components/StreamEffects';
 import { dressCharacter, type DressScope } from './wardrobe/dressCharacter';
@@ -4056,6 +4057,7 @@ function AppMain() {
       if (continuesSwitch) pendingSwitchRef.current = null;
       console.log('[dress] characterReady spawned=', spawned, 'inst=', inst?.id,
         inst?.agentId, 'wardrobe=', JSON.stringify(inst?.wardrobe ?? null));
+      settleAfterCharacterReady();   // web renderer: one engine collection once dressing has gone out (hair shading)
       // Photo identity FIRST: the body just spawned (this is the only signal
       // that the async load finished), so the dna/blob/basecolor descriptor
       // lands on a real face before the outfit chain runs. Fire-and-forget:
@@ -4764,6 +4766,11 @@ function AppMain() {
   // Presence (src/voice/presence.ts): her listening sounds and reactions at your mid-turn pauses, a thinking sound
   // when a reply is slow to start, a hello when voice mode turns on. Clips go to the character like a reply but stay
   // out of the chat history and the transcript, and never hold the mic gate.
+  // Web renderer: engine garbage collection at the moments that leave the hair unshaded (src/webEngine/settleGC.ts).
+  useEffect(() => {
+    if (!pixelStreaming) return undefined;
+    return startSettleGC((d) => pixelStreaming.emitUIInteraction(d));
+  }, [pixelStreaming]);
   const presenceCharRef = useRef<string | null>(null);
   presenceCharRef.current = persona.id ?? null;
   useEffect(() => {
