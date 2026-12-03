@@ -11,6 +11,7 @@
 // only-when-dirty. Public props unchanged.
 
 import { presenceEnabled, setPresenceEnabled } from '../voice/presence';
+import { getMicPref, listMics, setMicPref, type MicInfo } from '../voice/micDevice';
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -906,6 +907,7 @@ function VoiceFacet({ draft, update, voiceAgents, onAssignVoice }: PaneContext &
           />
         )}
 
+        <MicControl />
         <PresenceControl />
         {LIVE_SPEECH_AVAILABLE && <LiveSpeechControls />}
         {import.meta.env.DEV && window.electronAPI?.control && (
@@ -926,6 +928,39 @@ function VoiceFacet({ draft, update, voiceAgents, onAssignVoice }: PaneContext &
         <PassthroughVoiceControls />
       </Stack>
     </Composition>
+  );
+}
+
+/** Which mic voice mode listens on (src/voice/micDevice.ts). Stored per device. Applies the next time the mic opens. */
+function MicControl() {
+  const [mics, setMics] = useState<MicInfo[]>([]);
+  const [pref, setPref] = useState(getMicPref());
+  useEffect(() => {
+    let alive = true;
+    const load = () => { void listMics().then((m) => { if (alive) setMics(m); }); };
+    load();
+    navigator.mediaDevices?.addEventListener?.('devicechange', load);
+    return () => { alive = false; navigator.mediaDevices?.removeEventListener?.('devicechange', load); };
+  }, []);
+  const value = pref.mode === 'device' ? `id:${pref.id}` : pref.mode;
+  const onChange = (v: string) => {
+    const next = v === 'auto' || v === 'default' ? { mode: v } as const
+      : { mode: 'device' as const, id: v.slice(3), label: mics.find((m) => m.id === v.slice(3))?.label };
+    setMicPref(next);
+    setPref(next);
+  };
+  const savedMissing = pref.mode === 'device' && !mics.some((m) => m.id === pref.id);
+  return (
+    <FieldStack label="Microphone" aside={<InlineHint>AirPods mics sound like a phone call; Automatic uses another mic when one is connected</InlineHint>}>
+      <select value={value} onChange={(e) => onChange(e.target.value)} style={NATIVE_INPUT_STYLE}>
+        <option value="auto">Automatic (skip Bluetooth headset mics)</option>
+        <option value="default">macOS default input</option>
+        {savedMissing && <option value={value}>{pref.label || 'Saved mic'} (not connected)</option>}
+        {mics.map((m) => (
+          <option key={m.id} value={`id:${m.id}`}>{m.label || 'Microphone'}{m.bluetooth ? ' (Bluetooth)' : ''}</option>
+        ))}
+      </select>
+    </FieldStack>
   );
 }
 

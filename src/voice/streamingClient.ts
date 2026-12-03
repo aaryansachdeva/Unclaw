@@ -18,6 +18,7 @@
 // stays thin.
 
 import { getSoulWsUrl } from '../services/soulBase';
+import { micConstraint } from './micDevice';
 import { Resampler16k } from './resample';
 
 // Derive ws:// from soul's live HTTP base. URL.parse + protocol swap
@@ -235,6 +236,7 @@ export class StreamingTranscriber {
 
       this.mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: {
+          ...(await micConstraint()),   // skips a Bluetooth headset mic (AirPods) when a better one is present
           channelCount: 1,
           echoCancellation: true,
           noiseSuppression: true,

@@ -30,6 +30,7 @@ import { Endpointer, type EndpointerState } from './endpointer';
 import { ProsodyEngine, type ProsodySnapshot } from './prosodyEngine';
 import { SileroVAD, preloadVAD } from './vadEngine';
 import { Resampler16k } from './resample';
+import { micConstraint } from './micDevice';
 // Whisper-batch ASR was removed; Moonshine streaming is the only path.
 // (whisperClient.ts deleted 2026-08-22; see git history.)
 
@@ -206,6 +207,7 @@ export class VoiceController {
       try {
         this.mediaStream = await navigator.mediaDevices.getUserMedia({
           audio: {
+            ...(await micConstraint()),   // skips a Bluetooth headset mic (AirPods) when a better one is present
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,

@@ -3,6 +3,7 @@
 // their normal tiers, so a voice cloned here works whichever of the two is
 // selected. Thin transport over soul's /tts/voices routes.
 
+import { micConstraint } from '../voice/micDevice';
 import { getSoulBaseUrl } from './soulBase';
 
 export interface CustomVoice {
@@ -68,7 +69,7 @@ export function recordClip(maxMs = 15000): { done: Promise<Blob>; stop: () => vo
   const chunks: BlobPart[] = [];
   const done = (async () => {
     stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+      audio: { ...(await micConstraint()), echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
     });
     recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     const finished = new Promise<Blob>((resolve) => {
