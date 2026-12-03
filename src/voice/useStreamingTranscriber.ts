@@ -117,6 +117,10 @@ export function useStreamingTranscriber() {
     await transcriberRef.current!.stop();
   }, []);
 
+  const checkTurn = useCallback((timeoutMs?: number): Promise<number> => {
+    return transcriberRef.current?.checkTurn(timeoutMs) ?? Promise.resolve(-1);
+  }, []);
+
   const reset = useCallback(() => {
     transcriberRef.current!.reset();
     setState((s) => ({ ...s, committed: '', tentative: '', error: null }));
@@ -136,6 +140,7 @@ export function useStreamingTranscriber() {
     pushFrame,
     finalize,
     stop,
+    checkTurn,
     reset,
   };
 }

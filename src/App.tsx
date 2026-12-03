@@ -3111,6 +3111,7 @@ function AppMain() {
       pushFrame: streaming.pushFrame,
       finalize: streaming.finalize,
       stop: streaming.stop,
+      checkTurn: streaming.checkTurn,
     },
     onBargeIn: () => {
       // Stage 1: tentative interruption, we've heard ~256 ms of
@@ -3291,15 +3292,48 @@ function AppMain() {
     }
   }, [camera.active]);
 
+  // Muted for a while in voice mode: she checks in, gently, at most twice (2 min, then 5 min after that), and only
+  // when she isn't already talking or replying. Unmuting or leaving voice mode cancels it.
+  const muteReminderSendingRef = useRef(isSending);
+  muteReminderSendingRef.current = isSending;
+  useEffect(() => {
+    if (!voice.isListening || !voice.muted) return undefined;
+    const LINES = [
+      "Hey, you're still on mute. Unmute whenever you want to talk.",
+      "Just so you know, your mic's still muted, so I can't hear you.",
+      "Psst, you're on mute. I'm right here whenever you're ready.",
+      "Still muted on your end. Take your time, I'll be here.",
+    ];
+    let reminded = 0;
+    let timer = 0;
+    const fire = () => {
+      if (isAISpeakingRef.current || muteReminderSendingRef.current) {
+        timer = window.setTimeout(fire, 15_000);
+        return;
+      }
+      const line = LINES[Math.floor(Math.random() * LINES.length)];
+      reminded += 1;
+      void speakViaSoul(line, { voices: personaVoicesRef.current })
+        .then((r) => dispatchChatResultRef.current(r))
+        .catch((e) => console.warn('[voice] mute reminder failed', e));
+      if (reminded < 2) timer = window.setTimeout(fire, 5 * 60_000);
+    };
+    timer = window.setTimeout(fire, 2 * 60_000);
+    return () => window.clearTimeout(timer);
+  }, [voice.isListening, voice.muted]);
+
   // Listening reactions (backchannel): while the user speaks, ping soul so
   // the avatar visibly attends (brow flick on start, slow nods while they
   // keep talking, an acknowledgment nod when they stop). Soul gates all the
   // hard cases server-side (captured mode, cooldowns, avatar-speaking), so
   // this effect just mirrors the VAD state. The `sustained` interval only
   // runs while speech is actually held.
+  // The turn runs from the first word to the end of the turn, pauses included (voice.isUserSpeaking drops at every
+  // pause, which used to end her listening mid-sentence: a closing nod, then a fresh tilt when you went on).
   const listeningSpokeAtRef = useRef<number>(0);
+  const userTurnActive = voice.state === 'speech' || voice.state === 'trailing';
   useEffect(() => {
-    if (!voice.isUserSpeaking) return;
+    if (!userTurnActive) return;
     // Barge-in has its own choreography (mute + interrupt); skip reactions.
     if (isAISpeakingRef.current) return;
     listeningSpokeAtRef.current = Date.now();
@@ -3312,7 +3346,7 @@ function AppMain() {
         sendListeningEvent('end');
       }
     };
-  }, [voice.isUserSpeaking]);
+  }, [userTurnActive]);
 
   useEffect(() => {
     notifyAIFinishedRef.current = voice.notifyAIFinished;
@@ -5864,6 +5898,9 @@ function AppMain() {
                     toggle: () => { void handleVoiceToggle(); },
                     start: () => { void voice.start(); },
                     stop: () => { void voice.stop(); },
+                    // Mute applies to continuous voice mode (the speech-to-speech mode owns its own mic).
+                    muted: voice.muted,
+                    toggleMute: voice.isListening && !liveActive ? () => voice.setMuted(!voice.muted) : undefined,
                   }}
                   // Voice-active visual state during BOTH PTT and continuous
                   // mode. PTT flips streaming.isActive on start(); continuous

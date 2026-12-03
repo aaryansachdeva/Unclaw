@@ -17,12 +17,16 @@ import {
   FRAME_SIZE,
   MIN_UTTERANCE_PEAK,
   PRE_ROLL_MS,
+  TURN_CHECK_AFTER_MS,
+  TURN_COMPLETE_P,
+  TURN_RECHECK_AFTER_MS,
   RING_BUFFER_SAMPLES,
   SAMPLE_RATE,
 } from './constants';
 import { Endpointer, type EndpointerState } from './endpointer';
 import { ProsodyEngine, type ProsodySnapshot } from './prosodyEngine';
 import { SileroVAD, preloadVAD } from './vadEngine';
+import { Resampler16k } from './resample';
 // Whisper-batch ASR was removed; Moonshine streaming is the only path.
 // (whisperClient.ts deleted 2026-08-22; see git history.)
 
@@ -54,6 +58,8 @@ export interface StreamingFeed {
   pushFrame(samples: Float32Array): void;
   finalize(): Promise<string>;
   stop(): Promise<void>;
+  /** Smart Turn: P(the turn heard so far is complete), -1 if unavailable. Optional: without it, silence rules only. */
+  checkTurn?(timeoutMs?: number): Promise<number>;
 }
 
 export interface VoiceControllerOptions {
@@ -66,6 +72,9 @@ export interface VoiceControllerOptions {
    *  own event stream (subscribed by the React layer). */
   streaming?: StreamingFeed;
 }
+
+/** Audio before the VAD's onset that goes to the transcriber with each turn (see processFrame). */
+const STREAM_PRE_ROLL_SAMPLES = Math.round(0.45 * SAMPLE_RATE);
 
 export class VoiceController {
   private listeners = new Set<VoiceListener>();
@@ -85,10 +94,7 @@ export class VoiceController {
   // samples before handing them to processFrame — vadEngine.probe() throws on
   // any other length. Previously this class hard-threw on a non-16 kHz context,
   // which is why continuous voice mode was dead on this machine.
-  private _rsNeed = false;   // true when the context isn't 16 kHz
-  private _rsStep = 1;       // input samples consumed per 16 kHz output sample
-  private _rsPos = 0;        // fractional read index carried across frames
-  private _rsPrev = 0;       // last sample of the previous frame (edge interp)
+  private _rs: Resampler16k | null = null;   // set when the context isn't 16 kHz (anti-aliased, see resample.ts)
   // 16 kHz accumulator: resampled samples pile up here and drain out in
   // exact 512-sample frames.
   private _acc = new Float32Array(FRAME_SIZE * 8);
@@ -105,6 +111,15 @@ export class VoiceController {
 
   /** Last endpointer state we saw — used to detect transitions. */
   private prevState: EndpointerState = 'idle';
+
+  // Smart Turn checks for the current pause: how many were asked, whether one is out, and an epoch that invalidates
+  // answers once the user speaks again or the turn ends.
+  /** Muted by the user (voice mode stays on): the mic track is disabled and frames are ignored. */
+  private muted = false;
+
+  private turnChecks = 0;
+  private turnCheckInFlight = false;
+  private turnEpoch = 0;
 
   private inFlightTranscriptionId = 0;
   /** Per-utterance counter for log correlation. */
@@ -163,6 +178,7 @@ export class VoiceController {
   async start(): Promise<void> {
     if (this.running) return;
     this.running = true;
+    this.muted = false;          // every voice session starts listening
     console.info('[voice] start() — preloading Silero VAD + requesting mic');
 
     try {
@@ -218,14 +234,12 @@ export class VoiceController {
       // resampled + re-chunked to exactly FRAME_SIZE in the worklet onmessage
       // handler below. Reset the resampler state for this session.
       const actualRate = this.ctx.sampleRate;
-      this._rsNeed = actualRate !== SAMPLE_RATE;
-      this._rsStep = actualRate / SAMPLE_RATE;
-      this._rsPos = 0;
-      this._rsPrev = 0;
+      this._rs = actualRate !== SAMPLE_RATE ? new Resampler16k(actualRate) : null;
       this._accLen = 0;
+      this.endpointer.setTurnMode(typeof this.opts.streaming?.checkTurn === 'function');
       console.info(
         '[voice] AudioContext at', actualRate, 'Hz',
-        this._rsNeed ? `→ resampling to ${SAMPLE_RATE}Hz` : '(native 16k)',
+        this._rs ? `→ resampling to ${SAMPLE_RATE}Hz (anti-aliased)` : '(native 16k)',
       );
 
       try {
@@ -257,7 +271,7 @@ export class VoiceController {
           else if (frameCount % 150 === 0) console.debug('[voice] frame', frameCount);
           // Resample to 16 kHz if the context isn't already there, then drain
           // exact FRAME_SIZE (512-sample) frames into processFrame.
-          const in16k = this._rsNeed ? this.resampleTo16k(msg.samples) : msg.samples;
+          const in16k = this._rs ? this._rs.process(msg.samples) : msg.samples;
           this.feed16k(in16k);
         }
       };
@@ -305,30 +319,6 @@ export class VoiceController {
   //  Rate adaptation (48 kHz → 16 kHz + exact FRAME_SIZE re-chunking)
   // -------------------------------------------------------------------
 
-  /** Continuous linear resampler from the context rate to 16 kHz. `_rsPos`
-   *  carries the fractional read position across frames and `_rsPrev` holds
-   *  the previous frame's last sample for interpolation across the boundary.
-   *  Identical to streamingClient's so both audio consumers agree. */
-  private resampleTo16k(frame: Float32Array): Float32Array {
-    const step = this._rsStep;
-    const n = frame.length;
-    const out = new Float32Array(Math.ceil((n - this._rsPos) / step) + 1);
-    let k = 0;
-    let pos = this._rsPos;
-    while (pos < n) {
-      const i = Math.floor(pos);
-      const frac = pos - i;
-      const a = i < 0 ? this._rsPrev : frame[i];
-      const j = i + 1;
-      const b = j < 0 ? this._rsPrev : (j < n ? frame[j] : frame[n - 1]);
-      out[k++] = a + (b - a) * frac;
-      pos += step;
-    }
-    this._rsPos = pos - n;          // carry remainder into next frame
-    this._rsPrev = frame[n - 1];
-    return out.subarray(0, k);
-  }
-
   /** Append 16 kHz samples and drain exact FRAME_SIZE (512-sample) frames into
    *  processFrame. Silero VAD throws on any other length, and the streaming
    *  transcriber (fed via pushFrame inside processFrame) expects 16 kHz too.
@@ -365,7 +355,7 @@ export class VoiceController {
   //  Frame processor
   // -------------------------------------------------------------------
   private async processFrame(samples: Float32Array): Promise<void> {
-    if (!this.running) return;
+    if (!this.running || this.muted) return;
 
     // 1. Push to ring buffer.
     this.writeRing(samples);
@@ -466,6 +456,11 @@ export class VoiceController {
       const wasState = this.prevState;
       this.prevState = snap.state;
       this.emit({ kind: 'state', state: snap.state });
+      if (snap.state !== 'trailing') {
+        this.turnEpoch += 1;
+        this.turnChecks = 0;
+        this.turnCheckInFlight = false;
+      }
 
       // Open the streaming feed at the moment the user starts
       // speaking. We open ONCE per utterance and close in handleEnded
@@ -476,6 +471,13 @@ export class VoiceController {
           && (snap.state === 'armed' || snap.state === 'speech')
           && !this.streamingOpen) {
         this.streamingOpen = true;
+        // The VAD confirms speech a few frames after it starts, so the first syllables are already behind us here.
+        // Hand the transcriber the last STREAM_PRE_ROLL_MS of audio before this frame (queued until the socket opens),
+        // or the first word of every turn gets clipped ("what's the weather" heard as "the weather").
+        const preRoll = this.ringTail(STREAM_PRE_ROLL_SAMPLES + samples.length);
+        if (preRoll.length > samples.length) {
+          this.opts.streaming.pushFrame(preRoll.subarray(0, preRoll.length - samples.length));
+        }
         this.streamingOpenPromise = this.opts.streaming
           .startFeed('continuous')
           .catch((err) => {
@@ -491,6 +493,30 @@ export class VoiceController {
     // we don't need to await the open promise on the hot path.
     if (this.opts.streaming && this.streamingOpen) {
       this.opts.streaming.pushFrame(samples);
+    }
+
+    // End of turn: once the user has been quiet briefly, ask Smart Turn whether they sound finished (and once more
+    // after a longer pause if they didn't). The answer sets the endpointer's silence budget for this pause.
+    const feed = this.opts.streaming;
+    if (snap.state === 'trailing' && feed?.checkTurn && this.streamingOpen && !this.turnCheckInFlight) {
+      const hint = this.endpointer.turnHintValue;
+      const quiet = snap.silenceElapsedMs;
+      const first = this.turnChecks === 0 && hint === undefined && quiet >= TURN_CHECK_AFTER_MS;
+      const again = this.turnChecks === 1 && typeof hint === 'number' && hint < TURN_COMPLETE_P
+        && quiet >= TURN_RECHECK_AFTER_MS;
+      if (first || again) {
+        this.turnChecks += 1;
+        this.turnCheckInFlight = true;
+        const epoch = this.turnEpoch;
+        const askedAt = performance.now();
+        void feed.checkTurn(450).then((p) => {
+          if (epoch !== this.turnEpoch) return;     // they spoke again, or the turn already ended
+          this.turnCheckInFlight = false;
+          this.endpointer.setTurnHint(p < 0 ? null : p);
+          console.info(`[voice] turn check ${this.turnChecks}: p=${p.toFixed(2)} after ${Math.round(quiet)} ms quiet `
+            + `(${Math.round(performance.now() - askedAt)} ms)`);
+        });
+      }
     }
 
     if (snap.state === 'trailing') {
@@ -524,6 +550,18 @@ export class VoiceController {
   // -------------------------------------------------------------------
 
   /** Reset every per-utterance subsystem and notify UI we're back to idle. */
+  /** Mute or unmute the mic without leaving voice mode. Muting drops any turn in progress (nothing half-heard is
+   *  sent) and disables the track, so not even silence-level audio is processed. */
+  setMuted(m: boolean): void {
+    if (this.muted === m) return;
+    this.muted = m;
+    for (const t of this.mediaStream?.getAudioTracks() ?? []) t.enabled = !m;
+    this.abandonUtterance();
+    console.info(`[voice] mic ${m ? 'muted' : 'unmuted'}`);
+  }
+
+  get isMuted(): boolean { return this.muted; }
+
   private resetForNextUtterance(): void {
     this.endpointer.reset();
     this.vad.reset();
@@ -685,6 +723,18 @@ export class VoiceController {
   // -------------------------------------------------------------------
   //  Ring buffer
   // -------------------------------------------------------------------
+  /** The most recent `n` samples written to the ring (fewer if it holds less), oldest first. */
+  private ringTail(n: number): Float32Array {
+    const have = Math.min(n, this.ringFilled, this.ring.length);
+    const out = new Float32Array(have);
+    let start = this.ringWriteIdx - have;
+    if (start < 0) start += this.ring.length;
+    const first = Math.min(have, this.ring.length - start);
+    out.set(this.ring.subarray(start, start + first), 0);
+    if (first < have) out.set(this.ring.subarray(0, have - first), first);
+    return out;
+  }
+
   private writeRing(samples: Float32Array): void {
     let n = samples.length;
     let src = 0;

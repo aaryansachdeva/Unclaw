@@ -13,6 +13,7 @@ import {
   type VoiceEvent,
 } from './voiceController';
 import type { EndpointerState } from './endpointer';
+import { getSoulBaseUrl } from '../services/soulBase';
 
 export interface UseVoiceAgentOptions {
   /** Called on every finalized transcript. Wire this to chatViaSoul. */
@@ -36,6 +37,7 @@ export interface VoiceAgentState {
   isListening: boolean;       // mic stream open + worklet running
   isUserSpeaking: boolean;    // VAD says they're talking right now
   isTranscribing: boolean;    // a Whisper request is in flight
+  muted: boolean;             // voice mode on, mic muted by the user
   state: EndpointerState;
   /** Silence countdown: required ms until endpoint, elapsed ms so far. */
   silence: { requiredMs: number; elapsedMs: number };
@@ -46,6 +48,7 @@ const INITIAL: VoiceAgentState = {
   isListening: false,
   isUserSpeaking: false,
   isTranscribing: false,
+  muted: false,
   state: 'idle',
   silence: { requiredMs: 0, elapsedMs: 0 },
   error: null,
@@ -84,6 +87,7 @@ export function useVoiceAgent(opts: UseVoiceAgentOptions) {
       pushFrame: (samples) => streamingRef.current?.pushFrame(samples),
       finalize: () => streamingRef.current?.finalize() ?? Promise.resolve(''),
       stop: () => streamingRef.current?.stop() ?? Promise.resolve(),
+      checkTurn: (timeoutMs) => streamingRef.current?.checkTurn?.(timeoutMs) ?? Promise.resolve(-1),
     },
   }), []);
 
@@ -140,6 +144,8 @@ export function useVoiceAgent(opts: UseVoiceAgentOptions) {
 
   const start = useCallback(async () => {
     setState(s => ({ ...s, error: null }));
+    // Load soul's turn detector + final-pass transcriber now, not on the first turn (fire and forget).
+    void fetch(`${getSoulBaseUrl()}/stt/warm`, { method: 'POST' }).catch(() => { /* soul busy or down */ });
     try {
       await controller.start();
       setState(s => ({ ...s, isListening: true }));
@@ -164,12 +170,21 @@ export function useVoiceAgent(opts: UseVoiceAgentOptions) {
 
   const getVadLevel = useCallback(() => vadLevelRef.current, []);
 
+  /** Mute/unmute the mic while staying in voice mode (no-op when voice mode is off). */
+  const setMuted = useCallback((m: boolean) => {
+    if (!state.isListening) return;
+    controller.setMuted(m);
+    vadLevelRef.current = 0;
+    setState(s => ({ ...s, muted: m, isUserSpeaking: m ? false : s.isUserSpeaking }));
+  }, [controller, state.isListening]);
+
   return {
     ...state,
     getVadLevel,
     start,
     stop,
     toggle,
+    setMuted,
     notifyAIFinished,
   };
 }

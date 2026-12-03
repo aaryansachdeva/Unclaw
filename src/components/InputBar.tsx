@@ -31,7 +31,7 @@ import {
   Plus, ArrowRight, ChevronDown, Check,
   PanelRightOpen, PanelRightClose,
   Volume2, VolumeX,
-  Webcam,
+  Webcam, Mic, MicOff,
 } from 'lucide-react';
 
 import { SheetKey } from '../hooks/useSheet';
@@ -70,6 +70,9 @@ export interface InputVoiceState {
    *  in between key events). */
   start: () => void;
   stop: () => void;
+  /** Continuous voice mode only: the mic is muted while voice mode stays on. */
+  muted?: boolean;
+  toggleMute?: () => void;
 }
 
 interface InputBarProps {
@@ -1387,6 +1390,21 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
             )}
           </div>
 
+          <AnimatePresence initial={false}>
+            {voice.active && voice.toggleMute && !canSend && (
+              <motion.div
+                key="mute"
+                initial={{ opacity: 0, scale: 0.9, width: 0 }}
+                animate={{ opacity: 1, scale: 1, width: 32 }}
+                exit={{ opacity: 0, scale: 0.9, width: 0 }}
+                transition={{ duration: reduce ? 0 : 0.22, ease: [0.16, 1, 0.3, 1] }}
+                style={{ flexShrink: 0, overflow: 'hidden', display: 'flex' }}
+              >
+                <MuteButton muted={!!voice.muted} onToggle={voice.toggleMute} />
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <div
             style={{
               position: 'relative',
@@ -1862,6 +1880,48 @@ function VideoCallButton({
 // signal, hue is spent only at the one moment of attention (DESIGN.md).
 // ---------------------------------------------------------------------
 
+// Mute for continuous voice mode: voice mode stays on, the mic stops listening. Muted is a state worth noticing,
+// so the off-mic glyph takes the accent; unmuted it is a quiet secondary icon like its neighbours.
+function MuteButton({ muted, onToggle }: { muted: boolean; onToggle: () => void }) {
+  const label = muted ? 'Unmute microphone' : 'Mute microphone';
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={label}
+      aria-pressed={muted}
+      title={label}
+      style={{
+        flexShrink: 0,
+        width: 32,
+        height: 32,
+        borderRadius: 8,
+        background: muted ? 'var(--glass-bg-hover)' : 'transparent',
+        border: 'none',
+        color: muted ? 'var(--accent)' : 'var(--text-secondary)',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        cursor: 'pointer',
+        fontFamily: 'inherit',
+        transition: 'all 0.15s var(--ease-out-quart)',
+      }}
+      onMouseEnter={(e) => {
+        if (muted) return;
+        e.currentTarget.style.background = 'var(--glass-bg-hover)';
+        e.currentTarget.style.color = 'var(--text-primary)';
+      }}
+      onMouseLeave={(e) => {
+        if (muted) return;
+        e.currentTarget.style.background = 'transparent';
+        e.currentTarget.style.color = 'var(--text-secondary)';
+      }}
+    >
+      {muted ? <MicOff size={18} strokeWidth={2} /> : <Mic size={18} strokeWidth={2} />}
+    </button>
+  );
+}
+
 function VoiceButton({
   voice,
   isSending,
@@ -1872,6 +1932,7 @@ function VoiceButton({
   reduce: boolean;
 }) {
   const active = voice.active;
+  const muted = active && !!voice.muted;
   const transcribing = voice.isTranscribing;
 
   // The ONLY thing that moves the bars is real signal: the live VAD level while
@@ -1884,7 +1945,7 @@ function VoiceButton({
   // which re-rendered the whole AppMain tree ~31x/sec while the mic was open.
   const [liveLevel, setLiveLevel] = useState(0);
   useEffect(() => {
-    if (!active || transcribing) { setLiveLevel(0); return; }
+    if (!active || transcribing || muted) { setLiveLevel(0); return; }
     let raf = 0;
     const tick = () => {
       setLiveLevel(voice.getVadLevel());
@@ -1893,7 +1954,7 @@ function VoiceButton({
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
     // voice's identity changes per parent render; the loop restart is free.
-  }, [active, transcribing, voice]);
+  }, [active, transcribing, muted, voice]);
   const energy = Math.max(
     0,
     Math.min(1, active ? (transcribing ? 0.3 : liveLevel) : 0),
@@ -1901,7 +1962,8 @@ function VoiceButton({
 
   // Dark bars at rest; warm red (--accent) while recording — the mic is live
   // and capturing, so the bars glow red the whole time voice mode is on.
-  const barColor = active ? 'var(--accent)' : 'rgba(20, 20, 20, 0.85)';
+  // Muted: voice mode is still on, but nothing is being heard, so the bars rest and go grey.
+  const barColor = muted ? 'rgba(20, 20, 20, 0.35)' : active ? 'var(--accent)' : 'rgba(20, 20, 20, 0.85)';
 
   // The pill stays light in every state (no dark orb) and carries no ring/
   // outline — the bars alone signal state. Only the resting `isSending` breathe

@@ -18,6 +18,7 @@
 // stays thin.
 
 import { getSoulWsUrl } from '../services/soulBase';
+import { Resampler16k } from './resample';
 
 // Derive ws:// from soul's live HTTP base. URL.parse + protocol swap
 // is overkill; the host:port is loopback-only and predictable.
@@ -47,7 +48,9 @@ export type StreamingEvent =
 export type StreamingListener = (ev: StreamingEvent) => void;
 
 interface ServerMessage {
-  type: 'partial' | 'final' | 'error';
+  type: 'partial' | 'final' | 'error' | 'turn';
+  id?: number;
+  p?: number;
   committed?: string;
   tentative?: string;
   text?: string;
@@ -90,33 +93,39 @@ export class StreamingTranscriber {
   // force it). If we then ship those frames untouched, soul labels them as
   // 16 kHz and the model hears everything ~3x too fast → total gibberish.
   // So we resample to 16 kHz on the fly whenever the context isn't already
-  // 16 kHz. Continuous linear resampler: `_rsPos` carries the fractional read
-  // position across frames and `_rsPrev` holds the previous frame's last
-  // sample for interpolation across the boundary.
-  private _rsNeed = false;
-  private _rsStep = 1;      // input samples consumed per 16 kHz output sample
-  private _rsPos = 0;       // fractional read index into the current frame
-  private _rsPrev = 0;      // last sample of the previous frame
+  // 16 kHz (anti-aliased, see resample.ts).
+  private _rs: Resampler16k | null = null;
 
-  private resampleTo16k(frame: Float32Array): Float32Array {
-    const step = this._rsStep;
-    const n = frame.length;
-    // Upper bound on output length; trim at the end.
-    const out = new Float32Array(Math.ceil((n - this._rsPos) / step) + 1);
-    let k = 0;
-    let pos = this._rsPos;
-    while (pos < n) {
-      const i = Math.floor(pos);
-      const frac = pos - i;
-      const a = i < 0 ? this._rsPrev : frame[i];
-      const j = i + 1;
-      const b = j < 0 ? this._rsPrev : (j < n ? frame[j] : frame[n - 1]);
-      out[k++] = a + (b - a) * frac;
-      pos += step;
-    }
-    this._rsPos = pos - n;          // carry remainder into next frame
-    this._rsPrev = frame[n - 1];
-    return out.subarray(0, k);
+  /** Frames that arrive while the socket is still connecting, sent in order once it opens (with the turn's
+   *  pre-roll first). Dropping them, as before, cut the start of every utterance. Capped at ~10 s. */
+  private pendingFrames: ArrayBuffer[] = [];
+
+  private turnSeq = 0;
+  private turnWaiters = new Map<number, (p: number) => void>();
+
+  /** Ask soul's Smart Turn model whether the turn heard so far is finished: P(complete) in [0, 1], or -1 when the
+   *  model is unavailable, the socket isn't open, or no answer comes within `timeoutMs`. */
+  checkTurn(timeoutMs = 450): Promise<number> {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve(-1);
+    const id = ++this.turnSeq;
+    return new Promise<number>((resolve) => {
+      const timer = window.setTimeout(() => { this.turnWaiters.delete(id); resolve(-1); }, timeoutMs);
+      this.turnWaiters.set(id, (p) => { window.clearTimeout(timer); resolve(p); });
+      ws.send(JSON.stringify({ type: 'turn_check', id }));
+    });
+  }
+
+  private sendOrQueue(buf: ArrayBuffer): void {
+    const ws = this.ws;
+    if (!ws || !this.active) return;
+    if (ws.readyState === WebSocket.OPEN) { ws.send(buf); return; }
+    if (ws.readyState === WebSocket.CONNECTING && this.pendingFrames.length < 320) this.pendingFrames.push(buf);
+  }
+
+  private flushPending(ws: WebSocket): void {
+    for (const buf of this.pendingFrames) ws.send(buf);
+    this.pendingFrames = [];
   }
 
   on(listener: StreamingListener): () => void {
@@ -144,6 +153,7 @@ export class StreamingTranscriber {
           ws.removeEventListener('open', onOpen);
           ws.removeEventListener('error', onErr);
           ws.send(JSON.stringify({ type: 'config', mode }));
+          this.flushPending(ws);
           resolve();
         };
         const onErr = (e: Event) => {
@@ -174,12 +184,10 @@ export class StreamingTranscriber {
    *  Also updates the amplitude level used by the cursor visualizer. */
   pushFrame(samples: Float32Array): void {
     this.updateLevel(samples);
-    const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    // Float32Array.buffer is the right thing to send, typed-array
-    // copy isn't necessary because send() schedules from the buffer
-    // pointer and the renderer's worklet just allocated this frame.
-    ws.send(samples.buffer as ArrayBuffer);
+    // Copy the span: callers may pass a subarray of a larger buffer (the pre-roll), and queued frames must not alias.
+    const buf = (samples.byteOffset === 0 && samples.byteLength === samples.buffer.byteLength)
+      ? samples.buffer as ArrayBuffer : samples.slice().buffer as ArrayBuffer;
+    this.sendOrQueue(buf);
   }
 
   /** Compute RMS of a frame, smooth with an EMA, and emit a 'level'
@@ -221,12 +229,9 @@ export class StreamingTranscriber {
       // different rate, resample frames to 16 kHz before sending (see the
       // resampler fields). Reset the resampler state for this session.
       const actualRate = this.ctx.sampleRate;
-      this._rsNeed = actualRate !== SAMPLE_RATE;
-      this._rsStep = actualRate / SAMPLE_RATE;
-      this._rsPos = 0;
-      this._rsPrev = 0;
+      this._rs = actualRate !== SAMPLE_RATE ? new Resampler16k(actualRate) : null;
       console.info('[stt] AudioContext', actualRate, 'Hz',
-        this._rsNeed ? `→ resampling to ${SAMPLE_RATE}Hz` : '(native 16k)');
+        this._rs ? `→ resampling to ${SAMPLE_RATE}Hz (anti-aliased)` : '(native 16k)');
 
       this.mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -256,18 +261,10 @@ export class StreamingTranscriber {
         // connect handshake completes are dropped, typically tens of
         // ms of leading audio, well within the pre-roll the user
         // hasn't started speaking through yet.
-        const ws = this.ws;
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          // Resample to 16 kHz if the context isn't already there, then ship.
-          // (A no-op copy-free pass-through when the 16 kHz hint was honored.)
-          if (this._rsNeed) {
-            const rs = this.resampleTo16k(data.samples);
-            // subarray shares the backing buffer; slice to send just our span.
-            ws.send(rs.slice().buffer);
-          } else {
-            ws.send(data.samples.buffer as ArrayBuffer);
-          }
-        }
+        // Resample to 16 kHz if the context isn't already there (always, so the filter state stays continuous),
+        // then send, or queue while the socket is still connecting.
+        const rs = this._rs ? this._rs.process(data.samples).slice() : data.samples;
+        this.sendOrQueue(rs.buffer as ArrayBuffer);
       };
 
       // 2. WebSocket. Open in parallel with the mic setup above; the
@@ -283,6 +280,7 @@ export class StreamingTranscriber {
           ws.removeEventListener('error', onErr);
           // Send the mode hint so the server log knows what's happening.
           ws.send(JSON.stringify({ type: 'config', mode }));
+          this.flushPending(ws);
           resolve();
         };
         const onErr = (e: Event) => {
@@ -363,6 +361,9 @@ export class StreamingTranscriber {
   /** Close mic + WebSocket. Idempotent. Safe to call from anywhere. */
   async stop(): Promise<void> {
     this.active = false;
+    this.pendingFrames = [];
+    for (const w of this.turnWaiters.values()) w(-1);
+    this.turnWaiters.clear();
     if (this.finalRejecter) {
       this.finalRejecter(new Error('stopped before finalize completed'));
       this.finalResolver = null;
@@ -422,6 +423,9 @@ export class StreamingTranscriber {
       this.finalResolver = null;
       this.finalRejecter = null;
       resolver?.(text);
+    } else if (msg.type === 'turn') {
+      const w = this.turnWaiters.get(msg.id ?? -1);
+      if (w) { this.turnWaiters.delete(msg.id ?? -1); w(typeof msg.p === 'number' ? msg.p : -1); }
     } else if (msg.type === 'error') {
       const message = msg.message ?? 'streaming error';
       this.emit({ kind: 'error', message });

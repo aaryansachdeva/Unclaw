@@ -41,6 +41,18 @@ export const ENDPOINT_COLD_START_BONUS_MS = 200;     // first turn after AI fini
 // Stops a stuck-mic situation from running forever.
 export const MAX_UTTERANCE_MS = 30_000;
 
+// End-of-turn by Smart Turn (soul/turn_detect.py). After TURN_CHECK_AFTER_MS of quiet the controller asks whether
+// the turn sounds finished; the answer sets how much silence ends it. Mid-thought pauses get a long wait (and room
+// for a listening "mm-hmm"), finished sentences end fast. If the model can't answer, the silence rules above apply.
+export const TURN_CHECK_AFTER_MS = 200;
+export const TURN_RECHECK_AFTER_MS = 1000;   // a second look once more silence has gone by
+export const TURN_PENDING_MS = 2500;         // while the answer is on its way (it times out well before this)
+export const TURN_COMPLETE_P = 0.5;
+export const TURN_UNSURE_P = 0.15;
+export const TURN_COMPLETE_MS = 300;         // finished: end now (the check itself landed at ~250 ms)
+export const TURN_UNSURE_MS = 1100;
+export const TURN_INCOMPLETE_MS = 1900;      // clearly mid-sentence: wait for them
+
 // Barge-in: while AI is speaking we keep the mic open, but make VAD harder
 // to trip so streamed audio leaking through speakers doesn't fire it. Need
 // a sustained, confident signal to interrupt.

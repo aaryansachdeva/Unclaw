@@ -15,6 +15,7 @@
 // leaking into the mic) can be stripped from your turn (stripPresenceEcho).
 
 import { getSoulBaseUrl } from '../services/soulBase';
+import { sendListeningEvent } from '../services/listening';
 
 export type PresenceCategory =
   | 'continuer' | 'positive' | 'sympathy' | 'amused' | 'surprise' | 'thinking' | 'ack' | 'greeting';
@@ -64,6 +65,9 @@ let deps: PresenceDeps | null = null;
 let turnStart = 0;
 let lastSoundAt = 0;
 let pauseCued = false;
+let nodCued = false;
+let lastNodAt = 0;
+const NOD_MIN_GAP_MS = 1500;      // between listening nods
 let usedThisTurn = new Set<PresenceCategory>();
 let cueTextFrom = 0;              // index into the partial transcript where the last cue looked
 let thinkingTimer: number | null = null;
@@ -124,16 +128,26 @@ export function presenceOnState(state: string): void {
       cueTextFrom = 0;
     }
     pauseCued = false;
+    nodCued = false;
   } else if (state === 'ended' || state === 'idle') {
     turnStart = 0;
     pauseCued = false;
+    nodCued = false;
   }
 }
 
 /** Silence timer while the endpointer is in 'trailing': elapsed vs required ms. `partial` is the live transcript. */
 export function presenceOnPause(elapsedMs: number, requiredMs: number, partial: string): void {
-  if (!deps || pauseCued || turnStart === 0) return;
+  if (!deps || turnStart === 0) return;
   const now = performance.now();
+  // A nod at most pauses (she is following along); sounds, below, are rarer.
+  if (!nodCued && elapsedMs >= PAUSE_MS && requiredMs - elapsedMs >= 250 && now - lastNodAt > NOD_MIN_GAP_MS
+      && now - turnStart > 800 && !deps.isAISpeaking()) {
+    nodCued = true;
+    lastNodAt = now;
+    sendListeningEvent('pause');
+  }
+  if (pauseCued) return;
   if (elapsedMs < PAUSE_MS || requiredMs - elapsedMs < 350) return;     // too short, or the turn is about to end
   if (now - turnStart < TURN_GRACE_MS || now - lastSoundAt < MIN_GAP_MS || deps.isAISpeaking()) return;
   pauseCued = true;

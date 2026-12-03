@@ -9,7 +9,7 @@
  */
 import { getSoulBaseUrl } from './soulBase';
 
-export type ListeningEvent = 'start' | 'sustained' | 'end';
+export type ListeningEvent = 'start' | 'sustained' | 'pause' | 'end';
 
 export function sendListeningEvent(event: ListeningEvent): void {
   void fetch(`${getSoulBaseUrl()}/listening`, {

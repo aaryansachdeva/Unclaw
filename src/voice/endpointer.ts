@@ -30,6 +30,12 @@ import {
   VAD_ACTIVATION_FRAMES,
   MAX_UTTERANCE_MS,
   DEAD_BAND_TRAILING_FRAMES,
+  TURN_COMPLETE_MS,
+  TURN_COMPLETE_P,
+  TURN_INCOMPLETE_MS,
+  TURN_PENDING_MS,
+  TURN_UNSURE_MS,
+  TURN_UNSURE_P,
 } from './constants';
 import type { ProsodySnapshot } from './prosodyEngine';
 
@@ -68,8 +74,20 @@ export class Endpointer {
   /** Consecutive frames in `speech` whose prob never reached ACTIVATION.
    *  Drives the dead-band escape — see DEAD_BAND_TRAILING_FRAMES. */
   private subActivationFrames = 0;
+  /** Smart Turn: off when no checker is wired. While on, `turnHint` is undefined until this pause's answer arrives,
+   *  null when the checker failed (fall back to the silence rules), else P(turn complete). */
+  private turnMode = false;
+  private turnHint: number | null | undefined = undefined;
+
+  setTurnMode(on: boolean): void { this.turnMode = on; }
+
+  /** The controller's answer for the current pause (see TURN_* in constants). */
+  setTurnHint(p: number | null): void { this.turnHint = p; }
+
+  get turnHintValue(): number | null | undefined { return this.turnHint; }
 
   reset(): void {
+    this.turnHint = undefined;
     this.state = 'idle';
     this.armingFrames = 0;
     this.speechStartTimeMs = 0;
@@ -145,7 +163,8 @@ export class Endpointer {
       }
       case 'trailing': {
         if (above) {
-          // User resumed — clear trailing, return to speech.
+          // User resumed — clear trailing, return to speech. The next pause gets a fresh turn check.
+          this.turnHint = undefined;
           this.state = 'speech';
           this.trailingStartTimeMs = 0;
           this.subActivationFrames = 0;
@@ -219,7 +238,11 @@ export class Endpointer {
       ms += ENDPOINT_COLD_START_BONUS_MS;
     }
 
-    return clamp(ms, ENDPOINT_MIN_MS, ENDPOINT_MAX_MS);
+    const legacy = clamp(ms, ENDPOINT_MIN_MS, ENDPOINT_MAX_MS);
+    if (!this.turnMode || this.turnHint === null) return legacy;
+    if (this.turnHint === undefined) return TURN_PENDING_MS;
+    if (this.turnHint >= TURN_COMPLETE_P) return TURN_COMPLETE_MS;
+    return this.turnHint >= TURN_UNSURE_P ? TURN_UNSURE_MS : TURN_INCOMPLETE_MS;
   }
 }
 
