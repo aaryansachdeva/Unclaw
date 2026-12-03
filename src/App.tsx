@@ -2692,7 +2692,7 @@ function AppMain() {
     setIsSending(true);
     isAISpeakingRef.current = true;
     clearTranscript();   // a new turn: the previous reply's transcript goes
-    presenceArmThinking();   // "hmm..." if her reply is slow to start
+    presenceArmThinking(message);   // she looks away to think, sometimes says a filler (voice/presence.ts)
 
     // Record the user turn, with any staged screenshots so the chat
     // pane renders them in-bubble. Image-only sends (no text) still

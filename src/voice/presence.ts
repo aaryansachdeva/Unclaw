@@ -7,7 +7,9 @@
 //    expects more), now and then: a continuer ("mm-hmm", "yeah"), or a reaction when what you just said calls for
 //    one ("oh no" for bad news, "oh wow" for good, a laugh for something funny, "really?" for a surprise).
 //    Never in your first second and a half, never within a few seconds of the last one, never while she speaks.
-//  - thinking: a "hmm..." / "okay, so..." if her reply hasn't started 0.9 s after you finish.
+//  - thinking: while her reply is on its way she mostly looks up and aside in silence (people think quietly); a
+//    "hmm..." / "okay, so..." only sometimes: about 40% of voice turns, on typed turns only after a long wait, never
+//    on two turns running, never for small talk ("hi", "thanks", "okay").
 //  - greeting: "hey!" / "I'm listening." when you turn voice mode on.
 // The words of every clip she played are remembered for a short while so the transcriber's copy of them (her voice
 // leaking into the mic) can be stripped from your turn (stripPresenceEcho).
@@ -31,6 +33,9 @@ const TURN_GRACE_MS = 1500;       // no sounds this early in your turn
 const PAUSE_MS = 280;             // a pause this long, with the endpointer still expecting more, is a cue
 const CONTINUER_CHANCE = 0.55;
 const THINKING_AFTER_MS = 900;
+const TYPED_SOUND_AFTER_MS = 3000;     // typed turns: a filler sound only if the wait gets this long
+const VOICE_SOUND_CHANCE = 0.4;
+const SMALL_TALK = /^(hi|hey|hello|yo|thanks|thank you|thx|ok|okay|k|cool|nice|great|sure|yes|yeah|yep|no|nope|bye|good ?(morning|night|evening|afternoon)|lol|haha+|hmm+|wow)\b/i;
 
 export function presenceEnabled(): boolean {
   try { return localStorage.getItem(PREF_KEY) !== 'off'; } catch { return true; }
@@ -62,6 +67,9 @@ let pauseCued = false;
 let usedThisTurn = new Set<PresenceCategory>();
 let cueTextFrom = 0;              // index into the partial transcript where the last cue looked
 let thinkingTimer: number | null = null;
+let soundTimer: number | null = null;
+let lastSpeechAt = -1e9;          // the user was last heard talking (voice mode): tells voice turns from typed ones
+let lastTurnSounded = false;
 let inFlight = false;
 let busyUntil = 0;                // performance.now() when the clip she is saying ends (plus a breath)
 let replyEpoch = 0;               // bumps when her reply starts: a thinking clip that comes back after that is dropped
@@ -109,6 +117,7 @@ async function play(category: PresenceCategory): Promise<boolean> {
 export function presenceOnState(state: string): void {
   const now = performance.now();
   if (state === 'speech') {
+    lastSpeechAt = performance.now();
     if (turnStart === 0) {
       turnStart = now;
       usedThisTurn = new Set();
@@ -139,20 +148,61 @@ export function presenceOnPause(elapsedMs: number, requiredMs: number, partial: 
   }
 }
 
-/** A turn of yours was just sent: if her reply hasn't started in a moment, she makes a thinking sound. */
-export function presenceArmThinking(): void {
+/** A turn of yours was just sent (`text` is what you said): while her reply is on its way she looks away to think,
+ *  and sometimes says a filler (see the header). */
+export function presenceArmThinking(text = ''): void {
   presenceReplyStarted();
   if (!presenceEnabled()) return;
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  const small = words <= 5 && SMALL_TALK.test(text.trim());
+  const voiceTurn = performance.now() - lastSpeechAt < 4000;
+  const soundNow = voiceTurn && !small && !lastTurnSounded && Math.random() < VOICE_SOUND_CHANCE;
+  lastTurnSounded = false;
   thinkingTimer = window.setTimeout(() => {
     thinkingTimer = null;
-    void play('thinking');
+    if (soundNow) {
+      lastTurnSounded = true;
+      void play('thinking');
+    } else {
+      void look();
+    }
   }, THINKING_AFTER_MS);
+  if (!voiceTurn && !small) {
+    soundTimer = window.setTimeout(() => {
+      soundTimer = null;
+      if (!lastTurnSounded && Math.random() < 0.5) {
+        lastTurnSounded = true;
+        void play('thinking');
+      }
+    }, TYPED_SOUND_AFTER_MS);
+  }
+}
+
+/** The silent thinking look (soul /presence/look). Her reply waits for it like for a filler, so it never snaps. */
+async function look(): Promise<void> {
+  if (!deps || inFlight) return;
+  inFlight = true;
+  const epoch = replyEpoch;
+  try {
+    const res = await fetch(`${getSoulBaseUrl()}/presence/look`, { method: 'POST', signal: AbortSignal.timeout(3000) });
+    if (!res.ok || epoch !== replyEpoch) return;
+    const job = (await res.json()) as PresenceJob;
+    deps.dispatch(job);
+    busyUntil = performance.now() + PLAY_LEAD_MS + (job.duration ?? 0) * 1000;
+    if (import.meta.env.DEV) console.debug(`[presence] thinking look (${(job.duration ?? 0).toFixed(2)}s)`);
+  } catch {
+    /* garnish only */
+  } finally {
+    inFlight = false;
+  }
 }
 
 /** Her reply audio is going out: no thinking sound now (and none that is still on its way). */
 export function presenceReplyStarted(): void {
   if (thinkingTimer !== null) window.clearTimeout(thinkingTimer);
+  if (soundTimer !== null) window.clearTimeout(soundTimer);
   thinkingTimer = null;
+  soundTimer = null;
   replyEpoch += 1;
 }
 
