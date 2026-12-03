@@ -607,13 +607,13 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     // (or several) we let Enter fire with no text — the attachment
     // is the message. Otherwise require text. Guard against double-
     // fires while a send is in flight without clearing keystrokes.
-    if ((!text && !hasAttachments) || inputLocked || isSending) return;
+    if ((!text && !hasAttachments) || inputLocked) return;   // while she replies, a new message interrupts her
     onSendMessage(text);
     templateActiveRef.current = false;
     setMessage('');
     setPulse('submit');
     window.setTimeout(() => setPulse('none'), 280);
-  }, [slash, message, hasAttachments, inputLocked, isSending, onSendMessage]);
+  }, [slash, message, hasAttachments, inputLocked, onSendMessage]);
 
   const handleKeyDown = useCallback((e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (pickerRef.current && !['Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) setPicker(null);
@@ -1435,7 +1435,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.92 }}
               onClick={handleSend}
-              disabled={inputLocked || !canSend || isSending}
+              disabled={inputLocked || !canSend}
               aria-label="Send message"
               aria-hidden={!canSend}
               tabIndex={canSend ? 0 : -1}

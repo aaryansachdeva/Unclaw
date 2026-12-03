@@ -178,6 +178,10 @@ export function useVoiceAgent(opts: UseVoiceAgentOptions) {
     setState(s => ({ ...s, muted: m, isUserSpeaking: m ? false : s.isUserSpeaking }));
   }, [controller, state.isListening]);
 
+  /** Barge-in: is a candidate waiting for a verdict, and confirm it (the host has stopped her). */
+  const bargeProbeActive = useCallback(() => controller.bargeProbeActive, [controller]);
+  const confirmBargeIn = useCallback(() => controller.confirmBargeIn(), [controller]);
+
   return {
     ...state,
     getVadLevel,
@@ -186,5 +190,7 @@ export function useVoiceAgent(opts: UseVoiceAgentOptions) {
     toggle,
     setMuted,
     notifyAIFinished,
+    bargeProbeActive,
+    confirmBargeIn,
   };
 }

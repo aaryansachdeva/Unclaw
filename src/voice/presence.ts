@@ -220,6 +220,12 @@ export function presenceReplyStarted(): void {
   replyEpoch += 1;
 }
 
+/** The user cut her off: whatever clip she was saying is gone, and no thinking sound from before is still coming. */
+export function presenceInterrupted(): void {
+  busyUntil = 0;
+  presenceReplyStarted();
+}
+
 /** Milliseconds until the clip she is saying has finished (0 when none): her reply waits this long so a filler
  *  ("okay, so...") is never cut off or talked over. */
 export function presenceBusyMs(): number {

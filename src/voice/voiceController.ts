@@ -14,6 +14,9 @@ import {
   AI_SPEECH_TAIL_MS,
   BARGE_IN_FRAMES,
   BARGE_IN_PROB,
+  BARGE_PRE_ROLL_MS,
+  BARGE_PROBE_MS,
+  BARGE_REPROBE_GAP_MS,
   FRAME_SIZE,
   MIN_UTTERANCE_PEAK,
   PRE_ROLL_MS,
@@ -140,6 +143,9 @@ export class VoiceController {
 
   // Barge-in tracking when AI is talking.
   private bargeInFrames = 0;
+  /** A barge-in candidate is being transcribed for the host to confirm (0 = none); see confirmBargeIn. */
+  private probeStartedAt = 0;
+  private probeEndedAt = 0;
 
   // AI-speech gate. `opts.isAISpeaking()` is an open-loop estimate (see
   // AI_SPEECH_TAIL_MS), so we latch it: any frame where it reads true
@@ -409,19 +415,33 @@ export class VoiceController {
       if (vadProb >= BARGE_IN_PROB) this.bargeInFrames += 1;
       else this.bargeInFrames = 0;
 
-      if (this.bargeInFrames >= BARGE_IN_FRAMES) {
+      // Barge-in, 2026-12-03. Strong speech while she talks may be the user cutting in or her own voice leaking
+      // into the mic, and VAD can't tell which. So transcribe it (from BARGE_PRE_ROLL_MS before, so the first word is
+      // kept) and let the host judge the words: confirmBargeIn() hands this straight over as the user's turn; no
+      // confirmation within BARGE_PROBE_MS and it is dropped. The gate stays up meanwhile; the endpointer doesn't run.
+      if (this.probeStartedAt === 0 && this.bargeInFrames >= BARGE_IN_FRAMES && this.opts.streaming
+          && !this.streamingOpen && now - this.probeEndedAt > BARGE_REPROBE_GAP_MS) {
         this.bargeInFrames = 0;
-        // Drop the hangover immediately: the host is about to mute
-        // playback, and waiting out AI_SPEECH_TAIL_MS here would swallow
-        // the first 400 ms of the interruption — the very words the user
-        // raised their voice to say.
-        //
-        // Deliberately NOT clearing aiGateWasActive: isAISpeaking() stays
-        // true until the host reacts, so the next frame would re-arm the
-        // gate and read as a fresh entry, abandoning the interruption on
-        // every frame until the mute lands.
-        this.aiGateUntilMs = 0;
+        this.probeStartedAt = now;
+        this.streamingOpen = true;
+        const pre = this.ringTail(Math.round((BARGE_PRE_ROLL_MS / 1000) * SAMPLE_RATE) + samples.length);
+        if (pre.length > samples.length) this.opts.streaming.pushFrame(pre.subarray(0, pre.length - samples.length));
+        this.streamingOpenPromise = this.opts.streaming.startFeed('continuous').catch((err) => {
+          this.streamingOpen = false;
+          this.streamingOpenPromise = null;
+          console.warn('[voice] barge-in feed failed', err);
+        });
+        console.info('[voice] barge-in candidate: transcribing to check');
         this.emit({ kind: 'bargeIn' });
+      }
+      if (this.probeStartedAt > 0) {
+        if (now - this.probeStartedAt > BARGE_PROBE_MS) {
+          console.info('[voice] barge-in not confirmed (her own voice or noise)');
+          this.probeEndedAt = now;
+          this.abandonUtterance();   // closes the feed, clears the probe
+        } else if (this.streamingOpen && this.opts.streaming) {
+          this.opts.streaming.pushFrame(samples);
+        }
       }
       // While the gate is up, don't run the endpointer — it would
       // false-trigger on the avatar's own voice bleeding into the mic.
@@ -562,6 +582,23 @@ export class VoiceController {
 
   get isMuted(): boolean { return this.muted; }
 
+  /** Is a barge-in candidate waiting for the host's verdict? */
+  get bargeProbeActive(): boolean { return this.probeStartedAt > 0; }
+
+  /** The host heard words that are the user's, not hers, and has stopped her: open the mic and carry on with the
+   *  transcriber feed already running as the user's turn (nothing they said so far is lost). */
+  confirmBargeIn(): boolean {
+    if (this.probeStartedAt === 0) return false;
+    const since = performance.now() - this.probeStartedAt + BARGE_PRE_ROLL_MS * 0.5;
+    this.probeStartedAt = 0;
+    this.probeEndedAt = performance.now();
+    this.aiGateUntilMs = 0;
+    this.aiGateWasActive = false;   // the gate-lift branch would otherwise abandon this turn
+    this.endpointer.forceSpeech(since);
+    console.info('[voice] barge-in confirmed: their turn');
+    return true;
+  }
+
   private resetForNextUtterance(): void {
     this.endpointer.reset();
     this.vad.reset();
@@ -583,6 +620,7 @@ export class VoiceController {
   private abandonUtterance(): void {
     this.resetForNextUtterance();
     this.bargeInFrames = 0;
+    this.probeStartedAt = 0;
     if (this.streamingOpen && this.opts.streaming) {
       const feed = this.opts.streaming;
       const pending = this.streamingOpenPromise;

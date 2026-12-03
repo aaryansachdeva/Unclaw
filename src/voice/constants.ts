@@ -58,6 +58,11 @@ export const TURN_INCOMPLETE_MS = 1900;      // clearly mid-sentence: wait for t
 // a sustained, confident signal to interrupt.
 export const BARGE_IN_PROB = 0.78;
 export const BARGE_IN_FRAMES = 8;             // ~256 ms of strong speech
+// A barge-in candidate opens the transcriber (with this much audio from before it) and the host confirms it from the
+// words: not hers (echo transcribes as her own reply) or an interrupt word. Unconfirmed after BARGE_PROBE_MS: dropped.
+export const BARGE_PRE_ROLL_MS = 600;
+export const BARGE_PROBE_MS = 1800;
+export const BARGE_REPROBE_GAP_MS = 600;
 
 // How long the mic stays gated AFTER isAISpeaking() goes false.
 //

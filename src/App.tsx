@@ -20,7 +20,7 @@ import { BarIconButton } from './components/BarIconButton';
 import { SpokenTranscript } from './components/SpokenTranscript';
 import { speakReply, speakChunk, finishStream, clearTranscript } from './transcript/spokenTranscript';
 import { settleAfterCharacterReady, startSettleGC } from './webEngine/settleGC';
-import { configurePresence, presenceOnState, presenceOnPause, presenceArmThinking, presenceReplyStarted, presenceBusyMs, presenceGreet, stripPresenceEcho } from './voice/presence';
+import { configurePresence, presenceOnState, presenceOnPause, presenceArmThinking, presenceReplyStarted, presenceBusyMs, presenceGreet, stripPresenceEcho, presenceInterrupted } from './voice/presence';
 import { StreamEffects } from './components/StreamEffects';
 import { dressCharacter, type DressScope } from './wardrobe/dressCharacter';
 import { wardrobeDefaultsFor } from './wardrobe/catalog';
@@ -47,7 +47,7 @@ import { articleForModel, useChatMemory, type Turn } from './hooks/useChatMemory
 import { fetchCloudChat, pushCloudChat, gatherLocalChat, restoreLocalChat, deleteCloudChat, isChatDirty, markChatDirty, mergeChat } from './services/chatSync';
 import { SheetKey } from './hooks/useSheet';
 import { useVoiceAgent } from './voice/useVoiceAgent';
-import { detectEcho } from './voice/echoGuard';
+import { detectEcho, containmentRatio } from './voice/echoGuard';
 import { useStreamingTranscriber } from './voice/useStreamingTranscriber';
 import { LIVE_SPEECH_AVAILABLE, getLivePrefs, liveStart, liveStop, useLivePrefs, useLiveSpeechWarmer } from './voice/liveSpeech';
 import { chatViaSoul, streamChatViaSoul, speakViaSoul, fireIdle, fetchCurrentBodyIdle, SoulBodyDirective, SoulChatAction, SoulChatChunk, SoulChatResult, announceReminderViaSoul } from './services/soulChat';
@@ -531,6 +531,12 @@ export function App() {
 
   return <AppMain />;
 }
+
+const BARGE_IN_ENABLED = window.electronAPI?.renderer === 'web';
+
+/** Words that on their own mean "let me talk" when the user says them over her. */
+const INTERRUPT_WORDS = new Set(['stop', 'wait', 'hold', 'hang', 'sorry', 'excuse', 'actually', 'no', 'hey', 'enough',
+  'pause', 'quiet', 'listen', 'shush']);
 
 function AppMain() {
   // Soul-respawn port-rehydration. The supervisor resets its internal
@@ -2156,6 +2162,8 @@ function AppMain() {
   // the user interrupts before they've played. Both get drained at the
   // top of every handleSendMessage call.
   const streamAbortRef = useRef<AbortController | null>(null);
+  /** Bumped on every send; a reply's cleanup only touches shared state if it is still the latest turn. */
+  const sendGenRef = useRef(0);
   const pendingChunkTimeoutsRef = useRef<Set<number>>(new Set());
 
   // Cancel any in-flight stream + drop pending chunk dispatches. Called
@@ -2171,6 +2179,21 @@ function AppMain() {
     });
     pendingChunkTimeoutsRef.current.clear();
   }, []);
+
+  /** Is she saying something right now (a reply, a filler, a narration)? */
+  const herVoiceBusy = useCallback(() =>
+    isAISpeakingRef.current || performance.now() < aiSpeakingUntilRef.current || presenceBusyMs() > 0, []);
+
+  /** Stop her mid-sentence (2026-12-03): no more reply chunks, the engine drops what it has queued and fades her voice
+   *  out while the face eases to idle (soul /speech/interrupt), and the mic gate opens. Before this a new turn only
+   *  queued behind the old reply, so she always finished talking first. Used for voice barge-in and typed sends. */
+  const interruptHer = useCallback((why: string) => {
+    cancelActiveStream();
+    forceReleaseAISpeaking();
+    presenceInterrupted();
+    void fetch(`${getSoulBaseUrl()}/speech/interrupt`, { method: 'POST', keepalive: true }).catch(() => { /* soul down */ });
+    console.info(`[voice] interrupted her (${why})`);
+  }, [cancelActiveStream, forceReleaseAISpeaking]);
 
   // Graceful interruption state.
   // ----------------------------------------------------------------------
@@ -2623,7 +2646,11 @@ function AppMain() {
   }, [pixelStreaming]);
 
   const handleSendMessage = useCallback(async (message: string) => {
-    if (isSending) return;
+    // A reply still being generated used to block every new message (typed Enter did nothing, a spoken turn was
+    // dropped). A streamed reply can be cancelled, so a new message now replaces it; the turn counter keeps the old
+    // reply's cleanup from touching the new turn. Non-streamed replies (images, escalation) still block.
+    if (isSending && !streamAbortRef.current) return;
+    const sendGen = ++sendGenRef.current;
 
     // Allow image-only sends: the user can stage one or more
     // screenshots and hit Enter with no text. Soul fills in a generic
@@ -2666,6 +2693,11 @@ function AppMain() {
     }
     // Same idea for the streaming Kokoro path: kill any in-flight
     // stream + drop any chunk dispatches still queued for the future.
+    // If she is still talking, cut her off now (her reply would otherwise play out before this one).
+    if (herVoiceBusy()) {
+      if (pendingInterruptedRef.current === null) pendingInterruptedRef.current = lastResponseRef.current || null;
+      interruptHer('new message');
+    }
     cancelActiveStream();
     setEscalating(false);
     setStatusHistory([]);
@@ -2951,10 +2983,11 @@ function AppMain() {
         // Balance any open utterance so the plugin doesn't hold the speaking
         // pose (the plugin also self-heals after MaxHoldSeconds, but be tidy).
         endUtteranceOnce();
-        forceReleaseAISpeaking();
+        // Replaced by a newer message: that turn owns the speaking state now.
+        if (sendGenRef.current === sendGen) forceReleaseAISpeaking();
       } finally {
         if (streamAbortRef.current === ac) streamAbortRef.current = null;
-        setIsSending(false);
+        if (sendGenRef.current === sendGen) setIsSending(false);
       }
       return;
     }
@@ -2989,9 +3022,9 @@ function AppMain() {
       }
       forceReleaseAISpeaking();
     } finally {
-      setIsSending(false);
+      if (sendGenRef.current === sendGen) setIsSending(false);
     }
-  }, [camera.captureFrame, isSending, persona, personaVibe, memory, attachedImages, dispatchChatResult, dispatchChatChunk, startEscalationPolling, cancelActiveStream, awardClawForInteraction, holdAISpeaking, releaseAISpeaking, forceReleaseAISpeaking]);
+  }, [camera.captureFrame, isSending, persona, personaVibe, memory, attachedImages, dispatchChatResult, dispatchChatChunk, startEscalationPolling, cancelActiveStream, awardClawForInteraction, holdAISpeaking, releaseAISpeaking, forceReleaseAISpeaking, herVoiceBusy, interruptHer]);
 
   // Slash-command animation dispatcher, hands a ready-to-go UE
   // descriptor to the dock so it can fire `/dance`, `/kiss`, `/hello`
@@ -3039,6 +3072,11 @@ function AppMain() {
     [],
   );
   showVoiceNoticeRef.current = showVoiceNotice;
+
+  // Barge-in verdict inputs: the transcriber text when the candidate began (stale text from the last turn is not
+  // evidence) and the current text, mirrored into a ref for the voice callbacks.
+  const bargeBaselineRef = useRef('');
+  const streamingTextRef = useRef('');
 
   const voice = useVoiceAgent({
     onTranscript: (text) => {
@@ -3114,51 +3152,9 @@ function AppMain() {
       checkTurn: streaming.checkTurn,
     },
     onBargeIn: () => {
-      // Stage 1: tentative interruption, we've heard ~256 ms of
-      // confident speech while the AI is talking. Cache what was being
-      // said so the next chat (if it actually fires) can pass it to the
-      // LLM as "you were interrupted saying X" context.
-      //
-      // NOT muting the video and NOT clearing isAISpeakingRef here, both
-      // of which this used to do. On macOS neither is sound:
-      //
-      //   * Muting the <video> doesn't silence the avatar. The audible
-      //     copy is rendered by the Unreal process itself; the WebRTC
-      //     stream in this window is a second copy. Muting it changes
-      //     nothing you can hear.
-      //   * Clearing isAISpeakingRef opened the mic gate mid-reply, and
-      //     since the un-cancellable UE audio is what tripped barge-in in
-      //     the first place, the rest of the reply went straight into the
-      //     transcriber and back to the agent as a user prompt. The
-      //     detector was opening the gate against the very echo the gate
-      //     exists to block.
-      //
-      // VAD-based barge-in can only be trusted when the avatar's audio is
-      // cancellable, i.e. when it is rendered by this process. Until UE's
-      // local output is silenced on macOS (see _LocalAudioMuteMonitor,
-      // Windows-only), the detector cannot tell the user from the avatar,
-      // so it must not be allowed to unlock anything. The gate now closes
-      // only on its own timer.
-      pendingInterruptedRef.current = lastResponseRef.current || null;
-
-      // Stage 2: false-alarm guard, if no transcription comes
-      // back within the resume window, the "barge-in" was probably
-      // noise/cough/echo. Restore audio playback and clear the
-      // pending-interrupt state so the AI keeps going where it
-      // left off without the LLM ever hearing about it.
-      clearBargeInTimer();
-      bargeInResumeTimerRef.current = window.setTimeout(() => {
-        bargeInResumeTimerRef.current = null;
-        // Only resume if no real chat fired in the meantime.
-        if (pendingInterruptedRef.current !== null) {
-          pendingInterruptedRef.current = null;
-          // Stage 1 no longer mutes, and desktop stream audio stays muted
-          // by invariant (media guard), so there is nothing to undo here.
-          // Don't flip isAISpeakingRef back to true, the audio
-          // was already in flight and its natural duration timer
-          // (set in dispatchChatResult) will clear it normally.
-        }
-      }, 1500);
+      // Strong speech while she talks: the controller is transcribing it; the effect below decides from the words
+      // whether it is the user cutting in (stop her, their turn) or her own voice in the mic (ignored).
+      bargeBaselineRef.current = streamingTextRef.current;
     },
     onError: (msg) => {
       console.warn('[voice]', msg);
@@ -3173,6 +3169,30 @@ function AppMain() {
       }
     },
   });
+
+  // Barge-in verdict (2026-12-03). While a candidate is being transcribed, it is the user cutting in when the words
+  // are not hers (her own voice leaking into the mic transcribes as her reply) or include an interrupt word she did
+  // not say. Then stop her and hand the turn over with everything heard so far; otherwise the controller drops it.
+  useEffect(() => {
+    const raw = `${streaming.committed} ${streaming.tentative}`.trim();
+    streamingTextRef.current = raw;
+    // Web renderer only for now: the native Unreal build needs the 2026-12-03 engine change to actually stop talking,
+    // and opening the mic while her voice keeps playing would mix it into the user's turn.
+    if (!BARGE_IN_ENABLED || !voice.bargeProbeActive() || !raw || raw === bargeBaselineRef.current) return;
+    const heard = stripPresenceEcho(raw).trim();   // her own "mm-hmm" clips are not the user
+    if (!heard) return;
+    const hers = lastResponseRef.current || '';
+    const words = heard.toLowerCase().match(/[a-z']+/g) ?? [];
+    const herWords = new Set(hers.toLowerCase().match(/[a-z']+/g) ?? []);
+    const novel = words.filter((w) => !herWords.has(w));
+    const cue = novel.some((w) => INTERRUPT_WORDS.has(w));
+    const notHers = novel.length >= 2 && (!hers || containmentRatio(heard, hers) < 0.5);
+    if (!cue && !notHers) return;
+    pendingInterruptedRef.current = lastResponseRef.current || null;
+    interruptHer('voice');
+    voice.confirmBargeIn();
+    console.info(`[voice] barge-in on "${heard}"`);
+  }, [streaming.committed, streaming.tentative, voice, interruptHer]);
 
   // Toggle voice mode. Before STARTING, proactively confirm the OS mic grant so
   // we trigger the macOS prompt (or a clear notice) instead of a silent

@@ -86,6 +86,17 @@ export class Endpointer {
 
   get turnHintValue(): number | null | undefined { return this.turnHint; }
 
+  /** The user interrupted her and the interruption was confirmed (voiceController barge-in): their speech started
+   *  `sinceMs` ago, while the mic gate was still up, so jump straight into 'speech' from there. */
+  forceSpeech(sinceMs: number): void {
+    this.turnHint = undefined;
+    this.state = 'speech';
+    this.armingFrames = 0;
+    this.subActivationFrames = 0;
+    this.trailingStartTimeMs = 0;
+    this.speechStartTimeMs = this.currentMs - Math.max(0, sinceMs);
+  }
+
   reset(): void {
     this.turnHint = undefined;
     this.state = 'idle';
